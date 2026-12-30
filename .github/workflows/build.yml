@@ -330,4 +330,168 @@ jobs:
                       for (MediaController c : m.getActiveSessions(new ComponentName(this, Notes.class))) {
                           PlaybackState s = c.getPlaybackState();
                           MediaMetadata d = c.getMetadata();
-                          if (s == null || s.getState() != PlaybackState.STATE_PL
+                          if (s == null || s.getState() != PlaybackState.STATE_PLAYING || d == null) continue;
+                          Item it = new Item("music", "music", str(d.getString(MediaMetadata.METADATA_KEY_TITLE)), 0xFF7C4DFF, 3);
+                          it.text = str(d.getString(MediaMetadata.METADATA_KEY_ARTIST));
+                          it.art = d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                          if (it.art == null) it.art = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                          if (it.art != null) it.color = Bitmap.createScaledBitmap(it.art.copy(Bitmap.Config.ARGB_8888, false), 1, 1, true).getPixel(0, 0) | 0xFF000000;
+                          it.open = c.getSessionActivity();
+                          items.add(it);
+                          return;
+                      }
+                  } catch (SecurityException e) {}
+              }
+
+              void refresh() {
+                  if (pill == null) return;
+                  long now = SystemClock.uptimeMillis();
+                  items.clear();
+                  notifications();
+                  music();
+                  if (torch && on("torch")) add("torch", "flashlight", "Torch", "", 0xFFFFD54F, 2);
+                  if (hotspot && on("hotspot")) { add("hotspot", "radio-tower", "Hotspot", "", 0xFF00E676, 1); items.get(items.size() - 1).intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS); }
+                  if (mic && on("rec")) add("mic", "mic", "Mic in use", "", 0xFFFF9100, 4);
+                  items.sort((a, b) -> b.rank - a.rank);
+                  if (expanded && now - expandedAt > 6000) expanded = false;
+                  if (!expanded && items.size() > 1 && now - rotated > 4000) { index++; rotated = now; }
+                  Item next = null;
+                  if (alert != null && now < alertEnd) next = alert;
+                  else if (!items.isEmpty()) {
+                      if (expanded && shown != null)
+                          for (int i = 0; i < items.size(); i++) if (items.get(i).key.equals(shown.key)) index = i;
+                      next = items.get(Math.floorMod(index, items.size()));
+                  }
+                  if (next == null) expanded = false;
+                  boolean fresh = next == null ? shown != null : shown == null || !next.key.equals(shown.key);
+                  shown = next;
+                  float w = dp(sp.getInt("w", 120)), h = dp(sp.getInt("h", 30));
+                  if (expanded) { w = dp(320); h = dp(76); }
+                  else if (next != null) w = Math.max(w, dp(sp.getInt("aw", 190)));
+                  if (w != toW || h != toH || fresh) morph(w, h, fresh);
+                  pill.invalidate();
+              }
+
+              void morph(float w, float h, boolean fresh) {
+                  if (anim != null) anim.cancel();
+                  float fromW = curW == 0 ? w : curW, fromH = curH == 0 ? h : curH;
+                  toW = w; toH = h;
+                  window(Math.max(fromW, w), Math.max(fromH, h));
+                  anim = ValueAnimator.ofFloat(0, 1);
+                  anim.setDuration(420);
+                  android.animation.TimeInterpolator in = on("bounce") ? new OvershootInterpolator(1f) : new DecelerateInterpolator();
+                  anim.addUpdateListener(v -> {
+                      float t = v.getAnimatedFraction(), k = in.getInterpolation(t);
+                      curW = fromW + (w - fromW) * k;
+                      curH = fromH + (h - fromH) * k;
+                      fade = fresh ? t : 1;
+                      pill.invalidate();
+                      if (t >= 1) window(w, h);
+                  });
+                  anim.start();
+              }
+
+              void window(float w, float h) {
+                  lp.width = (int) (w + dp(24));
+                  lp.height = (int) (h + dp(14));
+                  lp.x = (int) dp(sp.getInt("x", 0));
+                  lp.y = (int) dp(sp.getInt("y", 4));
+                  wm.updateViewLayout(pill, lp);
+              }
+
+              class Pill extends View {
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                  final Path clip = new Path();
+                  float downX;
+                  Pill(Context c) { super(c); }
+
+                  void text(Canvas c, String s, float x, float y, int size, int color, float max) {
+                      p.setTextSize(dp(size)); p.setTextAlign(Paint.Align.LEFT); p.setColor(color); p.setAlpha((int) (255 * fade));
+                      int n = p.breakText(s, true, max, null);
+                      if (n < s.length()) s = s.substring(0, Math.max(0, n - 1)) + "…";
+                      c.drawText(s, x, y, p);
+                  }
+
+                  void icon(Canvas c, Item it, float x, float cy, float size) {
+                      Drawable d = getDrawable(getResources().getIdentifier("i_" + it.icon.replace('-', '_'), "drawable", getPackageName()));
+                      d.setTint(it.color);
+                      d.setAlpha((int) (255 * fade));
+                      d.setBounds((int) x, (int) (cy - size / 2), (int) (x + size), (int) (cy + size / 2));
+                      d.draw(c);
+                  }
+
+                  @Override protected void onDraw(Canvas c) {
+                      float w = curW, h = curH, x = (getWidth() - w) / 2, r = Math.min(h / 2, dp(30));
+                      p.setAlpha(255);
+                      // cards stacked behind when more than one activity is live
+                      for (int i = Math.min(items.size(), 3) - 1; i > 0 && shown != null; i--) {
+                          p.setColor(i == 1 ? 0xFF2A2A2E : 0xFF17171A);
+                          c.drawRoundRect(x + i * dp(10), i * dp(4), x + w - i * dp(10), h + i * dp(4), r, r, p);
+                      }
+                      c.translate(x, 0);
+                      clip.reset();
+                      clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
+                      c.clipPath(clip);
+                      c.drawColor(Color.BLACK);
+                      Item it = shown;
+                      if (it == null) return;
+                      double t = SystemClock.uptimeMillis() / 1400.0;
+                      boolean song = it.key.equals("music");
+                      c.save();
+                      // tumble in
+                      c.translate(0, -(1 - fade) * h * 0.6f);
+                      c.rotate((1 - fade) * -8, w / 2, h / 2);
+                      if (song && on("flow")) for (int i = 0; i < 3; i++) {
+                          float cx = w * (float) (0.5 + 0.45 * Math.sin(t * (0.7 + i * 0.25) + i * 2.1));
+                          p.setShader(new RadialGradient(cx, h / 2, w * 0.4f, (it.color & 0xFFFFFF) | 0xB0000000, it.color & 0xFFFFFF, Shader.TileMode.CLAMP));
+                          c.drawRect(0, 0, w, h, p);
+                          p.setShader(null);
+                      }
+                      if (it.art != null) {
+                          float side = h * 1.2f;
+                          int layer = c.saveLayer(0, 0, side, side, null);
+                          p.setAlpha((int) (255 * fade));
+                          c.drawBitmap(it.art, null, new RectF(0, 0, side, side), p);
+                          p.setShader(new LinearGradient(side * 0.4f, 0, side, 0, 0xFF000000, 0, Shader.TileMode.CLAMP));
+                          p.setAlpha(255);
+                          p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+                          c.drawRect(0, 0, side, side, p);
+                          p.setXfermode(null); p.setShader(null);
+                          c.restoreToCount(layer);
+                      } else icon(c, it, dp(expanded ? 18 : 10), h / 2, expanded ? dp(28) : Math.min(dp(17), h * 0.6f));
+                      String right = it.text;
+                      if (it.since > 0) {
+                          long s = Math.abs(System.currentTimeMillis() - it.since) / 1000;
+                          right = String.format("%d:%02d", s / 60, s % 60);
+                      }
+                      float left = it.art != null ? h * 1.2f : dp(expanded ? 58 : 34), max = w - left - dp(36);
+                      if (expanded) {
+                          text(c, it.title, left, h / 2 - dp(4), 15, Color.WHITE, max);
+                          text(c, right.isEmpty() ? "Tap to open" : right, left, h / 2 + dp(17), 12, 0xFFBBBBBB, max);
+                      } else if (!song) {
+                          String label = it.since > 0 || it.key.equals("charge") ? right : it.title;
+                          text(c, label, left, h / 2 + dp(4), 12, Color.WHITE, max);
+                      }
+                      if (song) {
+                          p.setColor(Color.WHITE);
+                          for (int i = 0; i < 4; i++) {
+                              float bar = dp(4) + dp(11) * (float) Math.abs(Math.sin(t * 9 * (1 + i * 0.3) + i));
+                              float bx = w - dp(30) + i * dp(5);
+                              c.drawRoundRect(bx, (h - bar) / 2, bx + dp(3), (h + bar) / 2, dp(2), dp(2), p);
+                          }
+                      } else {
+                          // live light: pulsing green/colour = on, still grey = off
+                          boolean off = it.state != null && !it.state;
+                          p.setColor(it.color);
+                          if (!off) p.setAlpha((int) (150 + 105 * Math.sin(t * 6)));
+                          c.drawCircle(w - dp(16), h / 2, dp(3.5f), p);
+                      }
+                      if (it.key.equals("charge")) {
+                          int level = ((BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                          float sweep = (float) ((t * 1.2) % 1);
+                          p.setColor(0x5500E676);
+                          c.drawRect(0, h - dp(4), w * level / 100f * sweep, h, p);
+                      }
+                      c.restore();
+                      postInvalidateDelayed(40);
+          }
