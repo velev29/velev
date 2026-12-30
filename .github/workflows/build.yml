@@ -158,6 +158,7 @@ jobs:
           import android.view.*;
           import android.view.accessibility.AccessibilityEvent;
           import android.view.animation.*;
+          import android.view.animation.Interpolator;
 
           public class Island extends AccessibilityService {
               static Island self;
