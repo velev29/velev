@@ -381,4 +381,39 @@ jobs:
                       if (!box.contains(e.getX(), e.getY())) { open(false); return true; }
                       float x = (e.getX() - box.left) / box.width(), y = e.getY() - box.top;
                       if (y > dp(120)) {
-                          if (x < 0.35f
+                          if (x < 0.35f) { try { cam.setTorchMode(torchId, !torch); } catch (Exception ex) {} }
+                          else if (x < 0.65f) launch(new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION));
+                          else { open(false); performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS); }
+                      } else if (player != null && y > dp(70) && x > 0.35f) {
+                          MediaController.TransportControls t = player.getTransportControls();
+                          if (x < 0.54f) t.skipToPrevious();
+                          else if (x > 0.72f) t.skipToNext();
+                          else if (playing()) t.pause();
+                          else t.play();
+                          handler.removeCallbacks(tick);
+                          frame = 0;
+                          handler.postDelayed(tick, 200);
+                      } else openPlayer();
+                      return true;
+                  }
+              }
+
+              @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+              @Override public void onInterrupt() {}
+              @Override public void onDestroy() {
+                  handler.removeCallbacks(tick);
+                  if (pill != null) {
+                      sp.unregisterOnSharedPreferenceChangeListener(changed);
+                      cam.unregisterTorchCallback(torchState);
+                      wm.removeView(pill);
+                  }
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Build APK
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VelIsland
+          path: app/build/outputs/apk/debug/app-debug.apk
