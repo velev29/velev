@@ -25,7 +25,7 @@ jobs:
           android {
               namespace 'com.vel.island'
               compileSdk 34
-              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 2; versionName '2.0' }
+              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 3; versionName '2.1.0' }
           }
           EOF
 
@@ -43,6 +43,8 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
             <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault">
               <activity android:name=".Main" android:exported="true">
                 <intent-filter>
@@ -65,9 +67,15 @@ jobs:
 
           cat > app/src/main/java/com/vel/island/Notes.java <<'EOF'
           package com.vel.island;
-          public class Notes extends android.service.notification.NotificationListenerService {}
+          import android.service.notification.*;
+          public class Notes extends NotificationListenerService {
+              static Notes self;
+              @Override public void onListenerConnected() { self = this; }
+              @Override public void onListenerDisconnected() { self = null; }
+              @Override public void onNotificationPosted(StatusBarNotification n) { if (Island.self != null) Island.self.refresh(); }
+              @Override public void onNotificationRemoved(StatusBarNotification n) { if (Island.self != null) Island.self.refresh(); }
+          }
           EOF
-
           cat > app/src/main/java/com/vel/island/Main.java <<'EOF'
           package com.vel.island;
           import android.app.Activity;
@@ -84,17 +92,25 @@ jobs:
                   sp = getSharedPreferences("s", 0);
                   l = new LinearLayout(this);
                   l.setOrientation(LinearLayout.VERTICAL);
-                  l.setPadding(56, 120, 56, 56);
-                  label("Vel Island", 30);
-                  label("Setup", 18);
+                  l.setPadding(56, 120, 56, 80);
+                  label("Vel 2.1.0", 30);
                   button("Turn island on / off", Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                  button("Music access", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-                  label("Settings", 18);
-                  slider("Island width", "w", 90, 200, 130);
-                  slider("Island height", "h", 26, 44, 32);
-                  slider("Distance from top", "y", 0, 40, 4);
-                  toggle("Flowing colours", "flow");
-                  toggle("Bouncy animation", "bounce");
+                  button("Notification access", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                  label("Size and position", 18);
+                  slider("Width", "w", 60, 220, 120);
+                  slider("Height", "h", 20, 50, 30);
+                  slider("Left / right", "x", -150, 150, 0);
+                  slider("Up / down", "y", 0, 100, 4);
+                  label("Show on island", 18);
+                  String[][] t = {{"Music","music"},{"Flowing colours","flow"},{"Calls","call"},{"Alarms","alarm"},{"Clock and timer","clock"},
+                      {"Maps and navigation","nav"},{"Screen and sound recording","rec"},{"Flashlight","torch"},{"Bluetooth","bt"},
+                      {"Wi-Fi","wifi"},{"Airplane mode","air"},{"Silent, ring, vibrate","ring"},{"Bouncy animation","bounce"}};
+                  for (String[] i : t) {
+                      Switch v = new Switch(this);
+                      v.setText(i[0]); v.setChecked(sp.getBoolean(i[1], true)); v.setPadding(0, 28, 0, 28);
+                      v.setOnCheckedChangeListener((x, on) -> sp.edit().putBoolean(i[1], on).apply());
+                      l.addView(v);
+                  }
                   ScrollView sc = new ScrollView(this);
                   sc.addView(l);
                   setContentView(sc);
@@ -121,279 +137,316 @@ jobs:
                   });
                   l.addView(v);
               }
-              void toggle(String t, String key) {
-                  Switch v = new Switch(this);
-                  v.setText(t); v.setChecked(sp.getBoolean(key, true)); v.setPadding(0, 32, 0, 0);
-                  v.setOnCheckedChangeListener((x, on) -> sp.edit().putBoolean(key, on).apply());
-                  l.addView(v);
-              }
           }
           EOF
-
           cat > app/src/main/java/com/vel/island/Island.java <<'EOF'
           package com.vel.island;
           import android.accessibilityservice.AccessibilityService;
           import android.animation.ValueAnimator;
           import android.app.*;
           import android.content.*;
+          import android.database.ContentObserver;
           import android.graphics.*;
-          import android.hardware.camera2.*;
-          import android.media.MediaMetadata;
+          import android.hardware.camera2.CameraManager;
+          import android.media.*;
           import android.media.session.*;
+          import android.net.*;
+          import android.net.wifi.WifiManager;
           import android.os.*;
-          import android.provider.MediaStore;
+          import android.provider.Settings;
+          import android.service.notification.StatusBarNotification;
           import android.view.*;
           import android.view.accessibility.AccessibilityEvent;
           import android.view.animation.*;
-          import java.util.List;
 
           public class Island extends AccessibilityService {
+              static Island self;
+              static class Item {
+                  String key, icon, title, text; int color; long since; boolean tall; PendingIntent open;
+                  Item(String key, String icon, String title, String text, int color) {
+                      this.key = key; this.icon = icon; this.title = title; this.text = text; this.color = color;
+                  }
+              }
               final Handler handler = new Handler(Looper.getMainLooper());
               WindowManager wm;
               WindowManager.LayoutParams lp;
               SharedPreferences sp;
               Pill pill;
-              boolean expanded, torch;
-              float a;
-              ValueAnimator anim;
+              Item live, alert, shown;
               MediaController player;
-              Bitmap art, soft, lastArt;
-              int[] colors = {0xFF7C4DFF, 0xFF00BCD4, 0xFFFF4081};
-              String torchId;
+              Bitmap art;
+              boolean torch, mic;
+              long started, alertEnd;
+              float curW, curH, toW, toH, fade = 1;
+              ValueAnimator anim;
+              ConnectivityManager net;
               CameraManager cam;
-              final SharedPreferences.OnSharedPreferenceChangeListener changed = (s, k) -> { size(); pill.invalidate(); };
-              final CameraManager.TorchCallback torchState = new CameraManager.TorchCallback() {
-                  @Override public void onTorchModeChanged(String id, boolean on) {
-                      if (id.equals(torchId)) { torch = on; pill.invalidate(); }
+              AudioManager audio;
+
+              final SharedPreferences.OnSharedPreferenceChangeListener changed = (s, k) -> { toW = -1; refresh(); };
+              final BroadcastReceiver events = new BroadcastReceiver() {
+                  @Override public void onReceive(Context c, Intent i) {
+                      if (isInitialStickyBroadcast()) return;
+                      String a = i.getAction();
+                      if (Intent.ACTION_AIRPLANE_MODE_CHANGED.equals(a))
+                          flash("air", "✈", "Airplane mode", i.getBooleanExtra("state", false) ? "On" : "Off", 0xFFFF9800);
+                      else if (AudioManager.RINGER_MODE_CHANGED_ACTION.equals(a)) {
+                          int m = audio.getRingerMode();
+                          flash("ring", m == 0 ? "🔕" : m == 1 ? "📳" : "🔔", m == 0 ? "Silent" : m == 1 ? "Vibrate" : "Ring", "", 0xFFFF5252);
+                      } else {
+                          int w = i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, 0);
+                          if (w == 1 || w == 3) flash("wifi", "📶", "Wi-Fi", w == 3 ? "On" : "Off", 0xFF2196F3);
+                      }
                   }
               };
-              int frame;
+              final ContentObserver bluetooth = new ContentObserver(handler) {
+                  @Override public void onChange(boolean self) {
+                      flash("bt", "ᛒ", "Bluetooth", Settings.Global.getInt(getContentResolver(), "bluetooth_on", 0) == 1 ? "On" : "Off", 0xFF448AFF);
+                  }
+              };
+              final ConnectivityManager.NetworkCallback wifi = new ConnectivityManager.NetworkCallback() {
+                  @Override public void onAvailable(Network n) {
+                      handler.post(() -> { if (SystemClock.uptimeMillis() - started > 3000) flash("wifi", "📶", "Wi-Fi", "Connected", 0xFF2196F3); });
+                  }
+              };
+              final CameraManager.TorchCallback torchState = new CameraManager.TorchCallback() {
+                  @Override public void onTorchModeChanged(String id, boolean on) { torch = on; refresh(); }
+              };
+              final AudioManager.AudioRecordingCallback recording = new AudioManager.AudioRecordingCallback() {
+                  @Override public void onRecordingConfigChanged(java.util.List<AudioRecordingConfiguration> list) { mic = !list.isEmpty(); refresh(); }
+              };
               final Runnable tick = new Runnable() {
                   @Override public void run() {
-                      boolean on = ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
-                      if (on) {
-                          if (!playing() || frame++ % 30 == 0) readMusic();
-                          pill.invalidate();
-                      }
-                      handler.postDelayed(this, on && playing() ? 33 : 1500);
+                      refresh();
+                      boolean fast = shown != null && ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+                      handler.postDelayed(this, fast ? 250 : 2000);
                   }
               };
 
               @Override protected void onServiceConnected() {
+                  self = this;
+                  started = SystemClock.uptimeMillis();
                   sp = getSharedPreferences("s", 0);
                   wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  audio = (AudioManager) getSystemService(AUDIO_SERVICE);
                   cam = (CameraManager) getSystemService(CAMERA_SERVICE);
-                  try {
-                      for (String id : cam.getCameraIdList())
-                          if (Boolean.TRUE.equals(cam.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) { torchId = id; break; }
-                  } catch (Exception e) {}
+                  net = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                   pill = new Pill(this);
-                  lp = new WindowManager.LayoutParams(0, 0,
-                          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                          PixelFormat.TRANSLUCENT);
+                  lp = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
                   lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
                   wm.addView(pill, lp);
-                  size();
-                  sp.registerOnSharedPreferenceChangeListener(changed);
+                  IntentFilter f = new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+                  f.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
+                  f.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+                  registerReceiver(events, f);
+                  getContentResolver().registerContentObserver(Settings.Global.getUriFor("bluetooth_on"), false, bluetooth);
+                  net.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifi);
                   cam.registerTorchCallback(torchState, handler);
+                  audio.registerAudioRecordingCallback(recording, handler);
+                  sp.registerOnSharedPreferenceChangeListener(changed);
                   handler.post(tick);
               }
 
+              boolean on(String key) { return sp.getBoolean(key, true); }
               float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
-              void size() {
-                  boolean full = expanded || a > 0.001f;
-                  lp.width = full ? -1 : (int) dp(sp.getInt("w", 130) + 20);
-                  lp.height = full ? -1 : (int) dp(sp.getInt("y", 4) + sp.getInt("h", 32) + 8);
-                  wm.updateViewLayout(pill, lp);
+              void flash(String key, String icon, String title, String text, int color) {
+                  if (!on(key)) return;
+                  alert = new Item("alert" + key, icon, title, text, color);
+                  alertEnd = SystemClock.uptimeMillis() + 2500;
+                  refresh();
+                  handler.postDelayed(this::refresh, 2600);
               }
 
-              void open(boolean show) {
-                  expanded = show;
+              static String str(CharSequence c) { return c == null ? "" : c.toString(); }
+
+              Item fromNotifications() {
+                  Item best = null; int rank = 0;
+                  if (Notes.self == null) return null;
+                  StatusBarNotification[] all;
+                  try { all = Notes.self.getActiveNotifications(); } catch (Exception e) { return null; }
+                  for (StatusBarNotification sb : all) {
+                      Notification n = sb.getNotification();
+                      String title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+                      String text = str(n.extras.getCharSequence(Notification.EXTRA_TEXT));
+                      String id = (sb.getPackageName() + " " + title).toLowerCase();
+                      String cat = str(n.category);
+                      boolean ongoing = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0;
+                      Item it = null; int r = 0;
+                      if (cat.equals("call") && on("call")) {
+                          boolean in = n.fullScreenIntent != null && !n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER);
+                          it = new Item(sb.getKey(), "📞", title, in ? "Incoming call" : "On call", 0xFF00E676); r = 6; it.tall = in;
+                      } else if (cat.equals("alarm") && on("alarm")) {
+                          it = new Item(sb.getKey(), "⏰", title, text, 0xFFFF9800); r = 5; it.tall = n.fullScreenIntent != null;
+                      } else if (ongoing && (cat.equals("navigation") || id.startsWith("com.google.android.apps.maps")) && on("nav")) {
+                          it = new Item(sb.getKey(), "🧭", title, text, 0xFF2979FF); r = 4; it.tall = true;
+                      } else if (ongoing && id.contains("record") && on("rec")) {
+                          it = new Item(sb.getKey(), "⏺", title, "Recording", 0xFFFF1744); r = 3;
+                      } else if (ongoing && (cat.equals("stopwatch") || id.contains("clock")) && on("clock")) {
+                          it = new Item(sb.getKey(), "⏱", title, text, 0xFFFFC107); r = 2;
+                      }
+                      if (r > rank) {
+                          best = it; rank = r; it.open = n.contentIntent;
+                          if (n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) it.since = n.when;
+                      }
+                  }
+                  return best;
+              }
+
+              Item music() {
+                  player = null; art = null;
+                  if (!on("music")) return null;
+                  try {
+                      MediaSessionManager m = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+                      for (MediaController c : m.getActiveSessions(new ComponentName(this, Notes.class))) {
+                          PlaybackState s = c.getPlaybackState();
+                          if (s != null && s.getState() == PlaybackState.STATE_PLAYING && c.getMetadata() != null) { player = c; break; }
+                      }
+                  } catch (SecurityException e) {}
+                  if (player == null) return null;
+                  MediaMetadata d = player.getMetadata();
+                  art = d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                  if (art == null) art = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                  int color = 0xFF7C4DFF;
+                  if (art != null) color = Bitmap.createScaledBitmap(art.copy(Bitmap.Config.ARGB_8888, false), 1, 1, true).getPixel(0, 0) | 0xFF000000;
+                  Item it = new Item("music" + str(d.getString(MediaMetadata.METADATA_KEY_TITLE)), "♫", "", "", color);
+                  it.open = player.getSessionActivity();
+                  return it;
+              }
+
+              void refresh() {
+                  if (pill == null) return;
+                  live = fromNotifications();
+                  if (live == null && mic && on("rec")) live = new Item("mic", "🎙", "Mic in use", "", 0xFFFF9100);
+                  if (live == null && torch && on("torch")) live = new Item("torch", "🔦", "Flashlight", "On", 0xFFFFD54F);
+                  if (live == null) live = music();
+                  boolean flashing = alert != null && SystemClock.uptimeMillis() < alertEnd && (live == null || !live.tall);
+                  Item next = flashing ? alert : live;
+                  boolean fresh = next == null ? shown != null : shown == null || !next.key.equals(shown.key);
+                  shown = next;
+                  float w = dp(sp.getInt("w", 120)), h = dp(sp.getInt("h", 30));
+                  if (next != null) {
+                      boolean song = next.key.startsWith("music");
+                      w = Math.max(w, dp(next.tall ? 300 : song ? 150 : 210));
+                      if (next.tall) h = dp(68);
+                  }
+                  if (w != toW || h != toH || fresh) morph(w, h, fresh);
+                  pill.invalidate();
+              }
+
+              void morph(float w, float h, boolean fresh) {
                   if (anim != null) anim.cancel();
-                  anim = ValueAnimator.ofFloat(a, show ? 1 : 0);
-                  anim.setDuration(420);
-                  anim.setInterpolator(sp.getBoolean("bounce", true) ? new OvershootInterpolator(show ? 1.3f : 0.7f) : new DecelerateInterpolator());
+                  float fromW = curW == 0 ? w : curW, fromH = curH == 0 ? h : curH;
+                  toW = w; toH = h;
+                  // window is sized once per morph, so only the drawing moves (no jitter)
+                  window(Math.max(fromW, w), Math.max(fromH, h));
+                  anim = ValueAnimator.ofFloat(0, 1);
+                  anim.setDuration(450);
+                  Interpolator in = on("bounce") ? new OvershootInterpolator(1.1f) : new DecelerateInterpolator();
                   anim.addUpdateListener(v -> {
-                      a = (float) v.getAnimatedValue();
+                      float t = v.getAnimatedFraction(), k = in.getInterpolation(t);
+                      curW = fromW + (w - fromW) * k;
+                      curH = fromH + (h - fromH) * k;
+                      fade = fresh ? t : 1;
                       pill.invalidate();
-                      if (!expanded && v.getAnimatedFraction() >= 1) size();
+                      if (t >= 1) window(w, h);
                   });
-                  if (show) { a = Math.max(a, 0.002f); size(); }
                   anim.start();
               }
 
-              boolean playing() {
-                  if (player == null) return false;
-                  PlaybackState s = player.getPlaybackState();
-                  return s != null && s.getState() == PlaybackState.STATE_PLAYING;
-              }
-
-              void readMusic() {
-                  try {
-                      MediaSessionManager m = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
-                      List<MediaController> all = m.getActiveSessions(new ComponentName(this, Notes.class));
-                      player = all.isEmpty() ? null : all.get(0);
-                      for (MediaController c : all) {
-                          PlaybackState s = c.getPlaybackState();
-                          if (s != null && s.getState() == PlaybackState.STATE_PLAYING) { player = c; break; }
-                      }
-                  } catch (SecurityException e) { player = null; }
-                  MediaMetadata d = player == null ? null : player.getMetadata();
-                  Bitmap b = d == null ? null : d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                  if (b == null && d != null) b = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                  if (b == null) { art = soft = lastArt = null; return; }
-                  if (lastArt != null && b.sameAs(lastArt)) return;
-                  lastArt = b;
-                  art = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 200, 200, true);
-                  soft = Bitmap.createScaledBitmap(art, 12, 12, true);
-                  Bitmap t = Bitmap.createScaledBitmap(art, 3, 3, true);
-                  colors = new int[]{ t.getPixel(0, 0), t.getPixel(1, 1), t.getPixel(2, 2) };
-                  for (int i = 0; i < 3; i++) {
-                      float[] h = new float[3];
-                      Color.colorToHSV(colors[i], h);
-                      h[1] = Math.min(1f, h[1] * 1.4f);
-                      h[2] = Math.max(0.55f, h[2]);
-                      colors[i] = Color.HSVToColor(h);
-                  }
-              }
-
-              void launch(Intent i) {
-                  try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) {}
-                  open(false);
-              }
-
-              void openPlayer() {
-                  if (player == null) return;
-                  try {
-                      PendingIntent p = player.getSessionActivity();
-                      if (p == null) { launch(getPackageManager().getLaunchIntentForPackage(player.getPackageName())); return; }
-                      ActivityOptions o = ActivityOptions.makeBasic();
-                      if (Build.VERSION.SDK_INT >= 34) o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                      p.send(this, 0, null, null, null, null, o.toBundle());
-                  } catch (Exception e) {}
-                  open(false);
+              void window(float w, float h) {
+                  lp.width = (int) (w + dp(24));
+                  lp.height = (int) (h + dp(10));
+                  lp.x = (int) dp(sp.getInt("x", 0));
+                  lp.y = (int) dp(sp.getInt("y", 4));
+                  wm.updateViewLayout(pill, lp);
               }
 
               class Pill extends View {
                   final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
                   final Path clip = new Path();
-                  final RectF box = new RectF();
                   Pill(Context c) { super(c); }
 
-                  @Override protected void onDraw(Canvas c) {
-                      float sw = dp(sp.getInt("w", 130)), sh = dp(sp.getInt("h", 32));
-                      float w = sw + (Math.min(dp(330), getWidth() - dp(16)) - sw) * a;
-                      float h = sh + (dp(200) - sh) * a;
-                      float x = (getWidth() - w) / 2, y = dp(sp.getInt("y", 4));
-                      box.set(x, y, x + w, y + h);
-                      float r = Math.min(h / 2, dp(38));
-                      clip.reset();
-                      clip.addRoundRect(box, r, r, Path.Direction.CW);
-                      c.save();
-                      c.clipPath(clip);
-                      c.drawColor(Color.BLACK);
-                      c.translate(x, y);
-                      boolean music = player != null && player.getMetadata() != null;
-                      if (music && sp.getBoolean("flow", true)) flow(c, w, h);
-                      float f = Math.max(0, Math.min(1, Math.abs(a - 0.5f) * 2));
-                      if (a < 0.5f) { if (music) small(c, w, h, f); } else big(c, w, h, f, music);
-                      c.restore();
-                  }
-
-                  void flow(Canvas c, float w, float h) {
-                      double t = SystemClock.uptimeMillis() / 1400.0;
-                      for (int i = 0; i < 3; i++) {
-                          float x = w * (float) (0.5 + 0.45 * Math.sin(t * (0.7 + i * 0.25) + i * 2.1));
-                          float y = h * (float) (0.5 + 0.45 * Math.cos(t * (0.9 + i * 0.2) + i));
-                          p.setShader(new RadialGradient(x, y, w * 0.45f, (colors[i] & 0xFFFFFF) | 0xC0000000, colors[i] & 0xFFFFFF, Shader.TileMode.CLAMP));
-                          c.drawRect(0, 0, w, h, p);
-                      }
-                      p.setShader(null);
-                      c.drawColor(0x40000000);
-                  }
-
-                  // cover melts into the island: no shape, no border
-                  void cover(Canvas c, float side, float f) {
-                      if (art == null) return;
-                      int layer = c.saveLayer(0, 0, side, side, null);
-                      p.setAlpha(255);
-                      c.drawBitmap(f < 0.7f ? soft : art, null, new RectF(0, 0, side, side), p);
-                      p.setShader(new LinearGradient(side * 0.45f, 0, side, 0, 0xFF000000, 0, Shader.TileMode.CLAMP));
-                      p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-                      c.drawRect(0, 0, side, side, p);
-                      p.setXfermode(null);
-                      p.setShader(null);
-                      c.restoreToCount(layer);
-                  }
-
-                  void text(Canvas c, String s, float x, float y, int size, float f, int color) {
-                      p.setColor(color);
-                      p.setAlpha((int) (255 * f));
-                      p.setTextSize(dp(size));
-                      p.setTextAlign(Paint.Align.CENTER);
-                      p.setMaskFilter(f < 0.97f ? new BlurMaskFilter(dp(8) * (1 - f) + 0.1f, BlurMaskFilter.Blur.NORMAL) : null);
+                  void text(Canvas c, String s, float x, float y, int size, int color, Paint.Align a) {
+                      p.setTextSize(dp(size)); p.setTextAlign(a); p.setColor(color); p.setAlpha((int) (255 * fade));
+                      p.setMaskFilter(fade < 0.95f ? new BlurMaskFilter(dp(7) * (1 - fade) + 0.1f, BlurMaskFilter.Blur.NORMAL) : null);
                       c.drawText(s, x, y, p);
                       p.setMaskFilter(null);
-                      p.setColor(Color.WHITE);
                   }
 
-                  void small(Canvas c, float w, float h, float f) {
-                      cover(c, h * 1.3f, f);
-                      p.setColor(Color.WHITE);
-                      p.setAlpha((int) (255 * f));
-                      double t = playing() ? SystemClock.uptimeMillis() / 150.0 : 0;
-                      for (int i = 0; i < 4; i++) {
-                          float bar = dp(4) + dp(12) * (float) Math.abs(Math.sin(t * (1 + i * 0.3) + i));
-                          float x = w - dp(30) + i * dp(5);
-                          c.drawRoundRect(x, (h - bar) / 2, x + dp(3), (h + bar) / 2, dp(2), dp(2), p);
+                  String cut(String s, int max) { return s.length() > max ? s.substring(0, max - 1) + "…" : s; }
+
+                  @Override protected void onDraw(Canvas c) {
+                      float w = curW, h = curH, x = (getWidth() - w) / 2, r = Math.min(h / 2, dp(30));
+                      c.translate(x, 0);
+                      clip.reset();
+                      clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
+                      c.clipPath(clip);
+                      c.drawColor(Color.BLACK);
+                      Item it = shown;
+                      if (it == null) return;
+                      double t = SystemClock.uptimeMillis() / 1400.0;
+                      boolean song = it.key.startsWith("music");
+                      float mid = h / 2 + dp(5);
+                      if (song) {
+                          if (on("flow")) for (int i = 0; i < 3; i++) {
+                              float cx = w * (float) (0.5 + 0.45 * Math.sin(t * (0.7 + i * 0.25) + i * 2.1));
+                              int col = i == 1 ? it.color | 0x303060 : it.color;
+                              p.setShader(new RadialGradient(cx, h / 2, w * 0.4f, (col & 0xFFFFFF) | 0xB0000000, col & 0xFFFFFF, Shader.TileMode.CLAMP));
+                              p.setAlpha(255);
+                              c.drawRect(0, 0, w, h, p);
+                              p.setShader(null);
+                          }
+                          if (art != null) {
+                              float side = h * 1.3f;
+                              int layer = c.saveLayer(0, 0, side, side, null);
+                              p.setAlpha((int) (255 * fade));
+                              c.drawBitmap(art, null, new RectF(0, 0, side, side), p);
+                              p.setShader(new LinearGradient(side * 0.4f, 0, side, 0, 0xFF000000, 0, Shader.TileMode.CLAMP));
+                              p.setAlpha(255);
+                              p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+                              c.drawRect(0, 0, side, side, p);
+                              p.setXfermode(null); p.setShader(null);
+                              c.restoreToCount(layer);
+                          }
+                          p.setColor(Color.WHITE);
+                          for (int i = 0; i < 4; i++) {
+                              float bar = dp(4) + dp(11) * (float) Math.abs(Math.sin(t * 9 * (1 + i * 0.3) + i));
+                              float bx = w - dp(30) + i * dp(5);
+                              c.drawRoundRect(bx, (h - bar) / 2, bx + dp(3), (h + bar) / 2, dp(2), dp(2), p);
+                          }
+                          postInvalidateDelayed(33);
+                          return;
                       }
-                  }
-
-                  void big(Canvas c, float w, float h, float f, boolean music) {
-                      if (music) {
-                          cover(c, dp(110), f);
-                          MediaMetadata d = player.getMetadata();
-                          String title = d.getString(MediaMetadata.METADATA_KEY_TITLE);
-                          String artist = d.getString(MediaMetadata.METADATA_KEY_ARTIST);
-                          c.save();
-                          c.clipRect(dp(100), 0, w - dp(14), h);
-                          text(c, title == null ? "Unknown" : title, (w + dp(90)) / 2, dp(36), 15, f, Color.WHITE);
-                          text(c, artist == null ? "" : artist, (w + dp(90)) / 2, dp(56), 12, f, 0xFFCCCCCC);
-                          c.restore();
-                          text(c, "⏮", w * 0.45f, dp(95), 22, f, Color.WHITE);
-                          text(c, playing() ? "⏸" : "▶", w * 0.63f, dp(95), 24, f, Color.WHITE);
-                          text(c, "⏭", w * 0.81f, dp(95), 22, f, Color.WHITE);
-                      } else text(c, "Controls", w / 2, dp(64), 16, f, 0xFFAAAAAA);
-                      String[] icons = {"🔦", "🎙", "⏺"};
-                      String[] names = {torch ? "Torch on" : "Torch", "Sound rec", "Screen rec"};
-                      for (int i = 0; i < 3; i++) {
-                          float x = w * (0.2f + 0.3f * i);
-                          text(c, icons[i], x, h - dp(46), 24, f, Color.WHITE);
-                          text(c, names[i], x, h - dp(20), 11, f, i == 0 && torch ? 0xFFFFD54F : Color.WHITE);
+                      String right = it.text;
+                      if (it.since > 0) {
+                          long s = Math.abs(System.currentTimeMillis() - it.since) / 1000;
+                          right = String.format("%d:%02d", s / 60, s % 60);
+                      }
+                      if (it.tall) {
+                          text(c, it.icon, dp(30), h / 2 + dp(8), 22, it.color, Paint.Align.CENTER);
+                          text(c, cut(it.title, 26), dp(56), h / 2 - dp(4), 15, Color.WHITE, Paint.Align.LEFT);
+                          text(c, cut(right, 34), dp(56), h / 2 + dp(17), 12, it.color, Paint.Align.LEFT);
+                      } else {
+                          text(c, it.icon + " " + cut(it.title, 13), dp(12), mid, 12, Color.WHITE, Paint.Align.LEFT);
+                          text(c, cut(right, 12), w - dp(24), mid, 12, it.color, Paint.Align.RIGHT);
+                          // the tiny live light
+                          p.setColor(it.color);
+                          p.setAlpha((int) (150 + 105 * Math.sin(t * 6)));
+                          c.drawCircle(w - dp(13), h / 2, dp(3.5f), p);
+                          postInvalidateDelayed(50);
                       }
                   }
 
                   @Override public boolean onTouchEvent(MotionEvent e) {
-                      if (e.getAction() != MotionEvent.ACTION_UP) return true;
-                      if (!expanded) { open(true); return true; }
-                      if (!box.contains(e.getX(), e.getY())) { open(false); return true; }
-                      float x = (e.getX() - box.left) / box.width(), y = e.getY() - box.top;
-                      if (y > dp(120)) {
-                          if (x < 0.35f) { try { cam.setTorchMode(torchId, !torch); } catch (Exception ex) {} }
-                          else if (x < 0.65f) launch(new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION));
-                          else { open(false); performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS); }
-                      } else if (player != null && y > dp(70) && x > 0.35f) {
-                          MediaController.TransportControls t = player.getTransportControls();
-                          if (x < 0.54f) t.skipToPrevious();
-                          else if (x > 0.72f) t.skipToNext();
-                          else if (playing()) t.pause();
-                          else t.play();
-                          handler.removeCallbacks(tick);
-                          frame = 0;
-                          handler.postDelayed(tick, 200);
-                      } else openPlayer();
+                      if (e.getAction() != MotionEvent.ACTION_UP || shown == null || shown.open == null) return true;
+                      try {
+                          ActivityOptions o = ActivityOptions.makeBasic();
+                          if (Build.VERSION.SDK_INT >= 34) o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                          shown.open.send(Island.this, 0, null, null, null, null, o.toBundle());
+                      } catch (Exception ex) {}
                       return true;
                   }
               }
@@ -401,11 +454,17 @@ jobs:
               @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
               @Override public void onInterrupt() {}
               @Override public void onDestroy() {
-                  handler.removeCallbacks(tick);
+                  self = null;
+                  handler.removeCallbacksAndMessages(null);
                   if (pill != null) {
-                      sp.unregisterOnSharedPreferenceChangeListener(changed);
+                      unregisterReceiver(events);
+                      getContentResolver().unregisterContentObserver(bluetooth);
+                      net.unregisterNetworkCallback(wifi);
                       cam.unregisterTorchCallback(torchState);
+                      audio.unregisterAudioRecordingCallback(recording);
+                      sp.unregisterOnSharedPreferenceChangeListener(changed);
                       wm.removeView(pill);
+                      pill = null;
                   }
                   super.onDestroy();
               }
