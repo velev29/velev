@@ -1,0 +1,300 @@
+name: Build Island
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Write project
+        run: |
+          mkdir -p app/src/main/java/com/vel/island app/src/main/res/xml app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.vel.island'
+              compileSdk 34
+              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">Vel Island</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/xml/access.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric" />
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault">
+              <activity android:name=".Main" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Island" android:exported="true"
+                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                <meta-data android:name="android.accessibilityservice" android:resource="@xml/access"/>
+              </service>
+              <service android:name=".Notes" android:exported="true"
+                  android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+              </service>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/vel/island/Notes.java <<'EOF'
+          package com.vel.island;
+          public class Notes extends android.service.notification.NotificationListenerService {}
+          EOF
+
+          cat > app/src/main/java/com/vel/island/Main.java <<'EOF'
+          package com.vel.island;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+
+          public class Main extends Activity {
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setPadding(48, 200, 48, 48);
+                  add(l, "1. Turn on the island (Accessibility)", Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                  add(l, "2. Allow music info (Notification access)", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                  setContentView(l);
+              }
+              private void add(LinearLayout l, String text, String action) {
+                  Button btn = new Button(this);
+                  btn.setText(text);
+                  btn.setOnClickListener(v -> startActivity(new Intent(action)));
+                  l.addView(btn);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/vel/island/Island.java <<'EOF'
+          package com.vel.island;
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.media.MediaMetadata;
+          import android.media.session.*;
+          import android.os.*;
+          import android.view.*;
+          import android.view.accessibility.AccessibilityEvent;
+          import java.util.List;
+
+          public class Island extends AccessibilityService {
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private WindowManager wm;
+              private WindowManager.LayoutParams lp;
+              private Pill pill;
+              private boolean expanded;
+              private MediaController player;
+              private Bitmap art, lastArt;
+              private int[] colors = {0xFF7C4DFF, 0xFF00BCD4, 0xFFFF4081};
+              private int frame;
+
+              private final Runnable tick = new Runnable() {
+                  @Override public void run() {
+                      boolean on = ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+                      boolean playing = isPlaying();
+                      if (on) {
+                          if (!playing || frame++ % 30 == 0) readMusic();
+                          pill.invalidate();
+                      }
+                      handler.postDelayed(this, on && isPlaying() ? 33 : 2000);
+                  }
+              };
+
+              @Override protected void onServiceConnected() {
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  pill = new Pill(this);
+                  lp = new WindowManager.LayoutParams(dp(130), dp(32),
+                          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                          PixelFormat.TRANSLUCENT);
+                  lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                  lp.y = dp(4);
+                  wm.addView(pill, lp);
+                  handler.post(tick);
+              }
+
+              private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+              private boolean isPlaying() {
+                  if (player == null) return false;
+                  PlaybackState s = player.getPlaybackState();
+                  return s != null && s.getState() == PlaybackState.STATE_PLAYING;
+              }
+
+              private void readMusic() {
+                  try {
+                      MediaSessionManager m = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+                      List<MediaController> all = m.getActiveSessions(new ComponentName(this, Notes.class));
+                      player = all.isEmpty() ? null : all.get(0);
+                      for (MediaController c : all) {
+                          PlaybackState s = c.getPlaybackState();
+                          if (s != null && s.getState() == PlaybackState.STATE_PLAYING) { player = c; break; }
+                      }
+                  } catch (SecurityException e) { player = null; }
+                  MediaMetadata d = player == null ? null : player.getMetadata();
+                  Bitmap b = d == null ? null : d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                  if (b == null && d != null) b = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                  if (b == null) { art = null; lastArt = null; return; }
+                  if (lastArt != null && b.sameAs(lastArt)) return;
+                  lastArt = b;
+                  Bitmap soft = b.copy(Bitmap.Config.ARGB_8888, false);
+                  art = Bitmap.createScaledBitmap(soft, 160, 160, true);
+                  Bitmap tiny = Bitmap.createScaledBitmap(art, 3, 3, true);
+                  colors = new int[]{ boost(tiny.getPixel(0, 0)), boost(tiny.getPixel(1, 1)), boost(tiny.getPixel(2, 2)) };
+              }
+
+              private int boost(int c) {
+                  float[] h = new float[3];
+                  Color.colorToHSV(c, h);
+                  h[1] = Math.min(1f, h[1] * 1.4f);
+                  h[2] = Math.max(0.55f, h[2]);
+                  return Color.HSVToColor(h);
+              }
+
+              private void toggle() {
+                  expanded = !expanded;
+                  lp.width = expanded ? dp(320) : dp(130);
+                  lp.height = expanded ? dp(140) : dp(32);
+                  wm.updateViewLayout(pill, lp);
+                  pill.invalidate();
+              }
+
+              private class Pill extends View {
+                  private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  private final Path clip = new Path();
+
+                  Pill(Context c) { super(c); }
+
+                  @Override protected void onDraw(Canvas c) {
+                      float w = getWidth(), h = getHeight(), r = expanded ? dp(36) : h / 2;
+                      clip.reset();
+                      clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
+                      c.clipPath(clip);
+                      c.drawColor(Color.BLACK);
+                      boolean music = player != null && player.getMetadata() != null;
+                      if (music) flow(c, w, h);
+                      p.setColor(Color.WHITE);
+                      if (expanded) drawBig(c, w, h, music); else drawSmall(c, w, h, music);
+                  }
+
+                  private void flow(Canvas c, float w, float h) {
+                      double t = SystemClock.uptimeMillis() / 1400.0;
+                      for (int i = 0; i < 3; i++) {
+                          float x = w * (float) (0.5 + 0.45 * Math.sin(t * (0.7 + i * 0.25) + i * 2.1));
+                          float y = h * (float) (0.5 + 0.45 * Math.cos(t * (0.9 + i * 0.2) + i));
+                          p.setShader(new RadialGradient(x, y, w * 0.45f,
+                                  (colors[i] & 0x00FFFFFF) | 0xD0000000, colors[i] & 0x00FFFFFF, Shader.TileMode.CLAMP));
+                          c.drawRect(0, 0, w, h, p);
+                      }
+                      p.setShader(null);
+                      c.drawColor(0x40000000);
+                  }
+
+                  private void drawArt(Canvas c, float x, float y, float size) {
+                      if (art != null) c.drawBitmap(art, null, new RectF(x, y, x + size, y + size), p);
+                  }
+
+                  private void text(Canvas c, String s, float x, float y, int size, Paint.Align a) {
+                      p.setTextSize(dp(size));
+                      p.setTextAlign(a);
+                      c.drawText(s, x, y, p);
+                  }
+
+                  private void drawSmall(Canvas c, float w, float h, boolean music) {
+                      if (music) {
+                          drawArt(c, dp(8), dp(5), h - dp(10));
+                          double t = isPlaying() ? SystemClock.uptimeMillis() / 150.0 : 0;
+                          for (int i = 0; i < 4; i++) {
+                              float bar = dp(4) + dp(12) * (float) Math.abs(Math.sin(t * (1 + i * 0.3) + i));
+                              float x = w - dp(30) + i * dp(5);
+                              c.drawRoundRect(x, (h - bar) / 2, x + dp(3), (h + bar) / 2, dp(2), dp(2), p);
+                          }
+                      } else {
+                          BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+                          String time = android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date());
+                          text(c, time, dp(14), h / 2 + dp(5), 13, Paint.Align.LEFT);
+                          text(c, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%", w - dp(14), h / 2 + dp(5), 13, Paint.Align.RIGHT);
+                      }
+                  }
+
+                  private void drawBig(Canvas c, float w, float h, boolean music) {
+                      if (!music) { text(c, "Nothing playing", w / 2, h / 2, 16, Paint.Align.CENTER); return; }
+                      MediaMetadata d = player.getMetadata();
+                      drawArt(c, dp(18), dp(18), dp(60));
+                      c.save();
+                      c.clipRect(dp(90), 0, w - dp(18), h);
+                      String title = d.getString(MediaMetadata.METADATA_KEY_TITLE);
+                      String artist = d.getString(MediaMetadata.METADATA_KEY_ARTIST);
+                      text(c, title == null ? "Unknown" : title, dp(90), dp(44), 16, Paint.Align.LEFT);
+                      text(c, artist == null ? "" : artist, dp(90), dp(66), 13, Paint.Align.LEFT);
+                      c.restore();
+                      text(c, "⏮", w * 0.25f, h - dp(22), 24, Paint.Align.CENTER);
+                      text(c, isPlaying() ? "⏸" : "▶", w * 0.5f, h - dp(22), 26, Paint.Align.CENTER);
+                      text(c, "⏭", w * 0.75f, h - dp(22), 24, Paint.Align.CENTER);
+                  }
+
+                  @Override public boolean onTouchEvent(MotionEvent e) {
+                      if (e.getAction() != MotionEvent.ACTION_UP) return true;
+                      if (expanded && player != null && e.getY() > getHeight() * 0.6f) {
+                          MediaController.TransportControls t = player.getTransportControls();
+                          float x = e.getX() / getWidth();
+                          if (x < 0.37f) t.skipToPrevious();
+                          else if (x > 0.63f) t.skipToNext();
+                          else if (isPlaying()) t.pause();
+                          else t.play();
+                          handler.removeCallbacks(tick);
+                          frame = 0;
+                          handler.postDelayed(tick, 200);
+                      } else toggle();
+                      return true;
+                  }
+              }
+
+              @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+              @Override public void onInterrupt() {}
+              @Override public void onDestroy() {
+                  handler.removeCallbacks(tick);
+                  if (pill != null) wm.removeView(pill);
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Build APK
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VelIsland
+          path: app/build/outputs/apk/debug/app-debug.apk
+          
