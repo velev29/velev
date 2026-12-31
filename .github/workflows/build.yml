@@ -25,7 +25,7 @@ jobs:
           android {
               namespace 'com.vel.island'
               compileSdk 34
-              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 4; versionName '2.2.0' }
+              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 5; versionName '2.3.0' }
           }
           EOF
 
@@ -45,7 +45,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
             <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-            <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault">
+            <application android:icon="@drawable/icon" android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault">
               <activity android:name=".Main" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -80,63 +80,82 @@ jobs:
           package com.vel.island;
           import android.app.Activity;
           import android.content.*;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
           import android.os.Bundle;
           import android.provider.Settings;
           import android.widget.*;
 
           public class Main extends Activity {
-              LinearLayout l;
+              LinearLayout root, card;
               SharedPreferences sp;
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   sp = getSharedPreferences("s", 0);
-                  l = new LinearLayout(this);
-                  l.setOrientation(LinearLayout.VERTICAL);
-                  l.setPadding(56, 120, 56, 80);
-                  label("Vel 2.2.0", 30);
-                  button("Turn island on / off", Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(44, 110, 44, 80);
+                  text(root, "Vel", 40, Color.WHITE);
+                  text(root, "Dynamic island · 2.3.0", 14, 0xFF8E8E93);
+                  section("Power");
+                  toggle("Island", "power");
+                  section("Permissions");
+                  button("Accessibility", Settings.ACTION_ACCESSIBILITY_SETTINGS);
                   button("Notification access", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-                  label("Size and position", 18);
+                  section("Size and position");
                   slider("Idle width", "w", 40, 220, 120);
-              slider("Live activity width", "aw", 140, 320, 190);
+                  slider("Live activity width", "aw", 140, 320, 170);
                   slider("Height", "h", 20, 50, 30);
                   slider("Left / right", "x", -150, 150, 0);
                   slider("Up / down", "y", 0, 100, 4);
-                  label("Show on island", 18);
+                  section("Live activities");
                   String[][] t = {{"Music","music"},{"Flowing colours","flow"},{"Calls","call"},{"Alarms","alarm"},{"Clock and timer","clock"},
-                      {"Maps and navigation","nav"},{"Screen and sound recording","rec"},{"Flashlight","torch"},{"Bluetooth","bt"},
-                      {"Wi-Fi","wifi"},{"Airplane mode","air"},{"Silent, ring, vibrate","ring"},{"Bouncy animation","bounce"},{"Hotspot","hotspot"},{"Location","loc"},{"AI apps","ai"},{"Charging","charge"},{"Earphones","ear"}};
-                  for (String[] i : t) {
-                      Switch v = new Switch(this);
-                      v.setText(i[0]); v.setChecked(sp.getBoolean(i[1], true)); v.setPadding(0, 28, 0, 28);
-                      v.setOnCheckedChangeListener((x, on) -> sp.edit().putBoolean(i[1], on).apply());
-                      l.addView(v);
-                  }
+                      {"Navigation","nav"},{"Recording","rec"},{"Flashlight","torch"},{"Bluetooth","bt"},{"Wi-Fi","wifi"},{"Hotspot","hotspot"},
+                      {"Location","loc"},{"AI apps","ai"},{"Charging","charge"},{"Earphones","ear"},{"Airplane mode","air"},{"Sound mode","ring"},{"Bouncy animation","bounce"}};
+                  for (String[] i : t) toggle(i[0], i[1]);
                   ScrollView sc = new ScrollView(this);
-                  sc.addView(l);
+                  sc.setBackgroundColor(Color.BLACK);
+                  sc.addView(root);
                   setContentView(sc);
               }
-              void label(String t, int size) {
+              TextView text(LinearLayout to, String s, int size, int color) {
                   TextView v = new TextView(this);
-                  v.setText(t); v.setTextSize(size); v.setPadding(0, 40, 0, 16);
-                  l.addView(v);
+                  v.setText(s); v.setTextSize(size); v.setTextColor(color); v.setPadding(8, 10, 8, 10);
+                  to.addView(v);
+                  return v;
               }
-              void button(String t, String action) {
-                  Button v = new Button(this);
-                  v.setText(t);
+              void section(String name) {
+                  text(root, name, 13, 0xFF8E8E93).setPadding(12, 48, 0, 16);
+                  card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(36, 16, 36, 16);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(0xFF1C1C1E); g.setCornerRadius(56);
+                  card.setBackground(g);
+                  root.addView(card);
+              }
+              void button(String s, String action) {
+                  TextView v = text(card, s + "   ›", 17, Color.WHITE);
+                  v.setPadding(8, 34, 8, 34);
                   v.setOnClickListener(x -> startActivity(new Intent(action)));
-                  l.addView(v);
               }
-              void slider(String t, String key, int min, int max, int def) {
-                  label(t, 14);
+              void toggle(String s, String key) {
+                  Switch v = new Switch(this);
+                  v.setText(s); v.setTextSize(17); v.setTextColor(Color.WHITE); v.setPadding(8, 30, 8, 30);
+                  v.setChecked(sp.getBoolean(key, true));
+                  v.setOnCheckedChangeListener((x, on) -> sp.edit().putBoolean(key, on).apply());
+                  card.addView(v);
+              }
+              void slider(String s, String key, int min, int max, int def) {
+                  text(card, s, 15, Color.WHITE);
                   SeekBar v = new SeekBar(this);
-                  v.setMin(min); v.setMax(max); v.setProgress(sp.getInt(key, def));
+                  v.setMin(min); v.setMax(max); v.setProgress(sp.getInt(key, def)); v.setPadding(32, 16, 32, 32);
                   v.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                      public void onProgressChanged(SeekBar s, int p, boolean user) { sp.edit().putInt(key, p).apply(); }
-                      public void onStartTrackingTouch(SeekBar s) {}
-                      public void onStopTrackingTouch(SeekBar s) {}
+                      public void onProgressChanged(SeekBar b, int p, boolean user) { sp.edit().putInt(key, p).apply(); }
+                      public void onStartTrackingTouch(SeekBar b) {}
+                      public void onStopTrackingTouch(SeekBar b) {}
                   });
-                  l.addView(v);
+                  card.addView(v);
               }
           }
           EOF
@@ -164,7 +183,8 @@ jobs:
           public class Island extends AccessibilityService {
               static Island self;
               static class Item {
-                  String key, icon, title, text = ""; int color, rank; long since; Boolean state; PendingIntent open; Intent intent; Bitmap art;
+                  String key, icon, title, text = ""; int color, rank; long since; Boolean state; PendingIntent open; Intent intent; Bitmap art; int[] colors;
+                  final List<Notification.Action> actions = new ArrayList<>();
                   Item(String key, String icon, String title, int color, int rank) {
                       this.key = key; this.icon = icon; this.title = title; this.color = color; this.rank = rank;
                   }
@@ -260,6 +280,8 @@ jobs:
                           | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT);
                   lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
                   lp.layoutInDisplayCutoutMode = 3;
+                  lp.windowAnimations = 0;
+                  if (Build.VERSION.SDK_INT >= 34) lp.setCanPlayMoveAnimation(false);
                   wm.addView(pill, lp);
                   IntentFilter f = new IntentFilter();
                   for (String a : new String[]{Intent.ACTION_AIRPLANE_MODE_CHANGED, AudioManager.RINGER_MODE_CHANGED_ACTION, Intent.ACTION_POWER_CONNECTED,
@@ -318,30 +340,59 @@ jobs:
                       if (items.size() > before) {
                           Item it = items.get(before);
                           it.open = n.contentIntent;
+                          if (n.actions != null) for (Notification.Action a : n.actions) if (it.actions.size() < 3 && a.actionIntent != null) it.actions.add(a);
                           if (chrono) it.since = n.when;
                       }
                   }
               }
 
+              MediaController player;
+              String artKey = ""; Bitmap artCache; int[] artColors = {0xFF7C4DFF, 0xFF00BCD4, 0xFFFF4081};
+              long lastPlayed;
+
               void music() {
+                  player = null;
                   if (!on("music")) return;
                   try {
                       MediaSessionManager m = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
                       for (MediaController c : m.getActiveSessions(new ComponentName(this, Notes.class))) {
                           PlaybackState s = c.getPlaybackState();
                           MediaMetadata d = c.getMetadata();
-                          if (s == null || s.getState() != PlaybackState.STATE_PLAYING || d == null) continue;
+                          if (s == null || d == null) continue;
+                          boolean playing = s.getState() == PlaybackState.STATE_PLAYING;
+                          // a paused song stays for a minute so it can be resumed
+                          if (!playing && (s.getState() != PlaybackState.STATE_PAUSED || SystemClock.uptimeMillis() - lastPlayed > 60000 || lastPlayed == 0)) continue;
+                          if (playing) lastPlayed = SystemClock.uptimeMillis();
                           Item it = new Item("music", "music", str(d.getString(MediaMetadata.METADATA_KEY_TITLE)), 0xFF7C4DFF, 3);
                           it.text = str(d.getString(MediaMetadata.METADATA_KEY_ARTIST));
-                          it.art = d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                          if (it.art == null) it.art = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                          if (it.art != null) it.color = Bitmap.createScaledBitmap(it.art.copy(Bitmap.Config.ARGB_8888, false), 1, 1, true).getPixel(0, 0) | 0xFF000000;
-                          it.open = c.getSessionActivity();
+                          Bitmap b = d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                          if (b == null) b = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                          String key = it.title + it.text + (b != null);
+                          if (!key.equals(artKey)) {
+                              artKey = key; artCache = null;
+                              artColors = new int[]{0xFF7C4DFF, 0xFF00BCD4, 0xFFFF4081};
+                              if (b != null) {
+                                  artCache = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 180, 180, true);
+                                  Bitmap tiny = Bitmap.createScaledBitmap(artCache, 3, 3, true);
+                                  for (int i = 0; i < 3; i++) {
+                                      float[] hsv = new float[3];
+                                      Color.colorToHSV(tiny.getPixel(i, i), hsv);
+                                      hsv[1] = Math.min(1f, hsv[1] * 1.4f); hsv[2] = Math.max(.6f, hsv[2]);
+                                      artColors[i] = Color.HSVToColor(hsv);
+                                  }
+                              }
+                          }
+                          it.art = artCache; it.colors = artColors; it.open = c.getSessionActivity();
+                          player = c;
                           items.add(it);
                           return;
                       }
                   } catch (SecurityException e) {}
               }
+
+              String current = "";
+              Item prev;
+              final Set<String> seen = new HashSet<>();
 
               void refresh() {
                   if (pill == null) return;
@@ -353,21 +404,27 @@ jobs:
                   if (hotspot && on("hotspot")) { add("hotspot", "radio-tower", "Hotspot", "", 0xFF00E676, 1); items.get(items.size() - 1).intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS); }
                   if (mic && on("rec")) add("mic", "mic", "Mic in use", "", 0xFFFF9100, 4);
                   items.sort((a, b) -> b.rank - a.rank);
-                  if (expanded && now - expandedAt > 6000) expanded = false;
-                  if (!expanded && items.size() > 1 && now - rotated > 4000) { index++; rotated = now; }
-                  Item next = null;
+                  if (!on("power")) { items.clear(); alert = null; }
+                  // a brand new activity comes to the front; otherwise keep the same card
+                  Set<String> keys = new HashSet<>();
+                  for (Item i : items) keys.add(i.key);
+                  for (Item i : items) if (!seen.contains(i.key)) { current = i.key; rotated = now; break; }
+                  seen.clear(); seen.addAll(keys);
+                  int at = -1;
+                  for (int i = 0; i < items.size(); i++) if (items.get(i).key.equals(current)) at = i;
+                  if (at < 0) at = 0;
+                  if (expanded && now - expandedAt > 8000) expanded = false;
+                  if (!expanded && items.size() > 1 && now - rotated > 6000) { at = (at + 1) % items.size(); rotated = now; }
+                  Item next = items.isEmpty() ? null : items.get(at);
+                  if (next != null) current = next.key;
                   if (alert != null && now < alertEnd) next = alert;
-                  else if (!items.isEmpty()) {
-                      if (expanded && shown != null)
-                          for (int i = 0; i < items.size(); i++) if (items.get(i).key.equals(shown.key)) index = i;
-                      next = items.get(Math.floorMod(index, items.size()));
-                  }
                   if (next == null) expanded = false;
                   boolean fresh = next == null ? shown != null : shown == null || !next.key.equals(shown.key);
+                  if (fresh) prev = shown;
                   shown = next;
                   float w = dp(sp.getInt("w", 120)), h = dp(sp.getInt("h", 30));
-                  if (expanded) { w = dp(320); h = dp(76); }
-                  else if (next != null) w = Math.max(w, dp(sp.getInt("aw", 190)));
+                  if (expanded) { w = dp(320); h = dp(next.key.equals("music") || !next.actions.isEmpty() || next.key.equals("torch") ? 128 : 76); }
+                  else if (next != null) w = Math.max(w, dp(sp.getInt("aw", 170)));
                   if (w != toW || h != toH || fresh) morph(w, h, fresh);
                   pill.invalidate();
               }
@@ -376,17 +433,24 @@ jobs:
                   if (anim != null) anim.cancel();
                   float fromW = curW == 0 ? w : curW, fromH = curH == 0 ? h : curH;
                   toW = w; toH = h;
-                  window(Math.max(fromW, w), Math.max(fromH, h));
+                  if (fresh) fade = 0;
+                  float startFade = fade;
+                  window(Math.max(fromW, w) * 1.04f, Math.max(fromH, h) * 1.08f);
                   anim = ValueAnimator.ofFloat(0, 1);
-                  anim.setDuration(420);
-                  android.animation.TimeInterpolator in = on("bounce") ? new OvershootInterpolator(1f) : new DecelerateInterpolator();
+                  anim.setDuration(380);
+                  anim.setStartDelay(34); // let the window resize land first
+                  android.animation.TimeInterpolator in = on("bounce") ? new OvershootInterpolator(0.8f) : new DecelerateInterpolator(1.5f);
                   anim.addUpdateListener(v -> {
                       float t = v.getAnimatedFraction(), k = in.getInterpolation(t);
                       curW = fromW + (w - fromW) * k;
                       curH = fromH + (h - fromH) * k;
-                      fade = fresh ? t : 1;
+                      fade = startFade + (1 - startFade) * t;
                       pill.invalidate();
-                      if (t >= 1) window(w, h);
+                  });
+                  anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                      boolean cancelled;
+                      @Override public void onAnimationCancel(android.animation.Animator a) { cancelled = true; }
+                      @Override public void onAnimationEnd(android.animation.Animator a) { if (!cancelled) window(w, h); }
                   });
                   anim.start();
               }
@@ -399,122 +463,182 @@ jobs:
                   wm.updateViewLayout(pill, lp);
               }
 
+              static class Btn {
+                  final String icon, label; final float x, y; final Runnable run;
+                  Btn(String icon, String label, float x, float y, Runnable run) { this.icon = icon; this.label = label; this.x = x; this.y = y; this.run = run; }
+              }
+
+              void send(PendingIntent pi) {
+                  try {
+                      ActivityOptions o = ActivityOptions.makeBasic();
+                      if (Build.VERSION.SDK_INT >= 34) o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                      pi.send(this, 0, null, null, null, null, o.toBundle());
+                  } catch (Exception e) {}
+              }
+
+              static String actionIcon(String s) {
+                  s = s.toLowerCase();
+                  if (s.matches(".*(decline|hang|end call|reject).*")) return "phone-off";
+                  if (s.matches(".*(answer|accept).*")) return "phone";
+                  if (s.contains("pause")) return "pause";
+                  if (s.matches(".*(resume|start|play).*")) return "play";
+                  if (s.contains("stop")) return "square";
+                  if (s.contains("snooze")) return "alarm-clock";
+                  if (s.matches(".*(dismiss|cancel|close).*")) return "x";
+                  return null;
+              }
+
+              List<Btn> buttons(Item it, float w, float h) {
+                  List<Btn> l = new ArrayList<>();
+                  float y = h - dp(30);
+                  if (it.key.equals("music") && player != null) {
+                      MediaController.TransportControls t = player.getTransportControls();
+                      PlaybackState s = player.getPlaybackState();
+                      boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
+                      l.add(new Btn("skip-back", null, w * .25f, y, t::skipToPrevious));
+                      l.add(new Btn(playing ? "pause" : "play", null, w * .5f, y, () -> { if (playing) t.pause(); else t.play(); }));
+                      l.add(new Btn("skip-forward", null, w * .75f, y, t::skipToNext));
+                  } else if (it.key.equals("torch")) {
+                      l.add(new Btn("x", null, w * .5f, y, () -> {
+                          try { for (String id : cam.getCameraIdList()) try { cam.setTorchMode(id, false); } catch (Exception e) {} } catch (Exception e) {}
+                      }));
+                  } else for (int i = 0; i < it.actions.size(); i++) {
+                      Notification.Action a = it.actions.get(i);
+                      String name = str(a.title);
+                      l.add(new Btn(actionIcon(name), name, w * (i + 1) / (it.actions.size() + 1), y, () -> send(a.actionIntent)));
+                  }
+                  return l;
+              }
+
               class Pill extends View {
-                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
                   final Path clip = new Path();
-                  float downX;
+                  float downX, downY;
                   Pill(Context c) { super(c); }
 
-                  void text(Canvas c, String s, float x, float y, int size, int color, float max) {
-                      p.setTextSize(dp(size)); p.setTextAlign(Paint.Align.LEFT); p.setColor(color); p.setAlpha((int) (255 * fade));
+                  void text(Canvas c, String s, float x, float y, int size, int color, float max, float f) {
+                      p.setTextSize(dp(size)); p.setTextAlign(Paint.Align.LEFT); p.setColor(color); p.setAlpha((int) (255 * f));
                       int n = p.breakText(s, true, max, null);
                       if (n < s.length()) s = s.substring(0, Math.max(0, n - 1)) + "…";
                       c.drawText(s, x, y, p);
                   }
 
-                  void icon(Canvas c, Item it, float x, float cy, float size) {
-                      Drawable d = getDrawable(getResources().getIdentifier("i_" + it.icon.replace('-', '_'), "drawable", getPackageName()));
-                      d.setTint(it.color);
-                      d.setAlpha((int) (255 * fade));
-                      d.setBounds((int) x, (int) (cy - size / 2), (int) (x + size), (int) (cy + size / 2));
+                  void icon(Canvas c, String name, int color, float cx, float cy, float size, float f) {
+                      Drawable d = getDrawable(getResources().getIdentifier("i_" + name.replace('-', '_'), "drawable", getPackageName())).mutate();
+                      d.setTint(color);
+                      d.setAlpha((int) (255 * f));
+                      d.setBounds((int) (cx - size / 2), (int) (cy - size / 2), (int) (cx + size / 2), (int) (cy + size / 2));
                       d.draw(c);
                   }
 
                   @Override protected void onDraw(Canvas c) {
-                      float w = curW, h = curH, x = (getWidth() - w) / 2, r = Math.min(h / 2, dp(30));
-                      p.setAlpha(255);
-                      // cards stacked behind when more than one activity is live
+                      float w = curW, h = curH, x = (getWidth() - w) / 2, r = Math.min(h / 2, dp(32));
+                      p.setShader(null);
                       for (int i = Math.min(items.size(), 3) - 1; i > 0 && shown != null; i--) {
-                          p.setColor(i == 1 ? 0xFF2A2A2E : 0xFF17171A);
-                          c.drawRoundRect(x + i * dp(10), i * dp(4), x + w - i * dp(10), h + i * dp(4), r, r, p);
+                          p.setColor(i == 1 ? 0xF02C2C31 : 0xC01C1C20);
+                          c.drawRoundRect(x + i * dp(9), i * dp(4), x + w - i * dp(9), h + i * dp(4), r, r, p);
                       }
                       c.translate(x, 0);
                       clip.reset();
                       clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
                       c.clipPath(clip);
                       c.drawColor(Color.BLACK);
-                      Item it = shown;
-                      if (it == null) return;
-                      double t = SystemClock.uptimeMillis() / 1400.0;
-                      boolean song = it.key.equals("music");
+                      // old card slides away while the new one fades in
+                      if (prev != null && fade < 1) content(c, prev, w, h, 1 - fade, -fade * h * .5f);
+                      if (shown != null) { content(c, shown, w, h, fade, (1 - fade) * h * .5f); postInvalidateDelayed(shown.key.equals("music") ? 16 : 40); }
+                  }
+
+                  void content(Canvas c, Item it, float w, float h, float f, float dy) {
+                      double t = (SystemClock.uptimeMillis() % 3600000L) / 1000.0;
+                      boolean song = it.key.equals("music"), big = expanded && it == shown && h > dp(55);
                       c.save();
-                      // tumble in
-                      c.translate(0, -(1 - fade) * h * 0.6f);
-                      c.rotate((1 - fade) * -8, w / 2, h / 2);
+                      c.translate(0, dy);
                       if (song && on("flow")) for (int i = 0; i < 3; i++) {
-                          float cx = w * (float) (0.5 + 0.45 * Math.sin(t * (0.7 + i * 0.25) + i * 2.1));
-                          p.setShader(new RadialGradient(cx, h / 2, w * 0.4f, (it.color & 0xFFFFFF) | 0xB0000000, it.color & 0xFFFFFF, Shader.TileMode.CLAMP));
+                          float cx = w * (float) (.5 + .42 * Math.sin(t * (.55 + i * .17) + i * 2.1));
+                          float cy = h * (float) (.5 + .5 * Math.cos(t * (.8 + i * .13) + i * 1.3));
+                          int col = it.colors[i] & 0xFFFFFF;
+                          p.setColor(Color.BLACK);
+                          p.setAlpha((int) (255 * f));
+                          p.setShader(new RadialGradient(cx, cy, w * .55f, new int[]{col | 0xA0000000, col | 0x50000000, col}, new float[]{0, .5f, 1}, Shader.TileMode.CLAMP));
                           c.drawRect(0, 0, w, h, p);
                           p.setShader(null);
                       }
+                      float mid = big ? dp(36) : h / 2;
+                      float side = big ? dp(48) : h * .72f, ax = big ? dp(16) : dp(6);
                       if (it.art != null) {
-                          float side = h * 1.2f;
-                          int layer = c.saveLayer(0, 0, side, side, null);
-                          p.setAlpha((int) (255 * fade));
-                          c.drawBitmap(it.art, null, new RectF(0, 0, side, side), p);
-                          p.setShader(new LinearGradient(side * 0.4f, 0, side, 0, 0xFF000000, 0, Shader.TileMode.CLAMP));
+                          // soft edged cover, no frame
+                          int layer = c.saveLayer(ax, mid - side / 2, ax + side, mid + side / 2, null);
+                          p.setColor(Color.BLACK); p.setAlpha((int) (255 * f));
+                          c.drawBitmap(it.art, null, new RectF(ax, mid - side / 2, ax + side, mid + side / 2), p);
                           p.setAlpha(255);
+                          p.setShader(new RadialGradient(ax + side / 2, mid, side / 2, new int[]{0xFF000000, 0xFF000000, 0}, new float[]{0, .72f, 1}, Shader.TileMode.CLAMP));
                           p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-                          c.drawRect(0, 0, side, side, p);
+                          c.drawRect(ax, mid - side / 2, ax + side, mid + side / 2, p);
                           p.setXfermode(null); p.setShader(null);
                           c.restoreToCount(layer);
-                      } else icon(c, it, dp(expanded ? 18 : 10), h / 2, expanded ? dp(28) : Math.min(dp(17), h * 0.6f));
-                      String right = it.text;
+                      } else icon(c, it.icon, it.color, ax + side / 2, mid, big ? dp(26) : Math.min(dp(17), h * .6f), f);
+                      String time = "";
                       if (it.since > 0) {
                           long s = Math.abs(System.currentTimeMillis() - it.since) / 1000;
-                          right = String.format("%d:%02d", s / 60, s % 60);
-                      }
-                      float left = it.art != null ? h * 1.2f : dp(expanded ? 58 : 34), max = w - left - dp(36);
-                      if (expanded) {
-                          text(c, it.title, left, h / 2 - dp(4), 15, Color.WHITE, max);
-                          text(c, right.isEmpty() ? "Tap to open" : right, left, h / 2 + dp(17), 12, 0xFFBBBBBB, max);
-                      } else if (!song) {
-                          String label = it.since > 0 || it.key.equals("charge") ? right : it.title;
-                          text(c, label, left, h / 2 + dp(4), 12, Color.WHITE, max);
-                      }
+                          time = String.format("%d:%02d", s / 60, s % 60);
+                      } else if (it.key.equals("charge")) time = it.text;
+                      if (big) {
+                          float left = dp(76), max = w - left - dp(48);
+                          text(c, it.title, left, dp(32), 15, Color.WHITE, max, f);
+                          text(c, time.isEmpty() ? it.text : time, left, dp(52), 12, 0xFFBBBBBB, max, f);
+                          for (Btn b : buttons(it, w, h)) {
+                              p.setColor(Color.WHITE); p.setAlpha((int) (36 * f));
+                              float half = b.icon == null ? dp(40) : dp(20);
+                              c.drawRoundRect(b.x - half, b.y - dp(20), b.x + half, b.y + dp(20), dp(20), dp(20), p);
+                              if (b.icon != null) icon(c, b.icon, b.icon.equals("phone-off") ? 0xFFFF5252 : Color.WHITE, b.x, b.y, dp(20), f);
+                              else text(c, b.label, b.x - dp(34), b.y + dp(4), 12, Color.WHITE, dp(68), f);
+                          }
+                      } else if (!time.isEmpty()) text(c, time, ax + side + dp(8), h / 2 + dp(4), 12, Color.WHITE, w, f);
+                      float ly = big ? dp(36) : h / 2;
                       if (song) {
-                          p.setColor(Color.WHITE);
+                          p.setColor(Color.WHITE); p.setAlpha((int) (230 * f));
                           for (int i = 0; i < 4; i++) {
-                              float bar = dp(4) + dp(11) * (float) Math.abs(Math.sin(t * 9 * (1 + i * 0.3) + i));
-                              float bx = w - dp(30) + i * dp(5);
-                              c.drawRoundRect(bx, (h - bar) / 2, bx + dp(3), (h + bar) / 2, dp(2), dp(2), p);
+                              float bar = dp(4) + dp(10) * (float) (.5 + .5 * Math.sin(t * (6 + i * 1.3) + i * 1.7));
+                              float bx = w - dp(32) + i * dp(5);
+                              c.drawRoundRect(bx, ly - bar / 2, bx + dp(3), ly + bar / 2, dp(2), dp(2), p);
                           }
                       } else {
-                          // live light: pulsing green/colour = on, still grey = off
                           boolean off = it.state != null && !it.state;
-                          p.setColor(it.color);
-                          if (!off) p.setAlpha((int) (150 + 105 * Math.sin(t * 6)));
-                          c.drawCircle(w - dp(16), h / 2, dp(3.5f), p);
-                      }
-                      if (it.key.equals("charge")) {
-                          int level = ((BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                          float sweep = (float) ((t * 1.2) % 1);
-                          p.setColor(0x5500E676);
-                          c.drawRect(0, h - dp(4), w * level / 100f * sweep, h, p);
+                          float pulse = off ? 1 : (float) (.65 + .35 * Math.sin(t * 4));
+                          p.setColor(it.color); p.setAlpha((int) (60 * pulse * f));
+                          if (!off) c.drawCircle(w - dp(18), ly, dp(7), p);
+                          p.setAlpha((int) (255 * pulse * f));
+                          c.drawCircle(w - dp(18), ly, dp(3.5f), p);
                       }
                       c.restore();
-                      postInvalidateDelayed(40);
-          }
+                  }
 
-           @Override public boolean onTouchEvent(MotionEvent e) {
+                  @Override public boolean onTouchEvent(MotionEvent e) {
                       if (e.getAction() == MotionEvent.ACTION_OUTSIDE) { if (expanded) { expanded = false; refresh(); } return true; }
-                      if (e.getAction() == MotionEvent.ACTION_DOWN) downX = e.getX();
+                      if (e.getAction() == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); }
                       if (e.getAction() != MotionEvent.ACTION_UP || shown == null) return true;
                       float moved = e.getX() - downX;
-                      if (Math.abs(moved) > dp(30) && items.size() > 1) {
-                          index += moved < 0 ? 1 : -1;
-                          rotated = SystemClock.uptimeMillis(); expanded = false;
+                      long now = SystemClock.uptimeMillis();
+                      if (Math.abs(moved) > dp(30)) {
+                          if (items.size() > 1) {
+                              int at = 0;
+                              for (int i = 0; i < items.size(); i++) if (items.get(i).key.equals(current)) at = i;
+                              current = items.get(Math.floorMod(at + (moved < 0 ? 1 : -1), items.size())).key;
+                              rotated = now; alertEnd = 0;
+                          }
                       } else if (!expanded) {
-                          expanded = true; expandedAt = SystemClock.uptimeMillis();
-                          if (shown == alert) alertEnd = expandedAt + 6000;
+                          expanded = true; expandedAt = now;
+                          if (shown == alert) alertEnd = now + 8000;
                       } else {
-                          try {
-                              if (shown.open != null) {
-                                  ActivityOptions o = ActivityOptions.makeBasic();
-                                  if (Build.VERSION.SDK_INT >= 34) o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                                  shown.open.send(Island.this, 0, null, null, null, null, o.toBundle());
-                              } else if (shown.intent != null) startActivity(shown.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                          } catch (Exception ex) {}
+                          float tx = e.getX() - (getWidth() - curW) / 2, ty = e.getY();
+                          for (Btn b : buttons(shown, curW, curH))
+                              if (Math.abs(tx - b.x) < dp(36) && Math.abs(ty - b.y) < dp(26)) {
+                                  b.run.run(); expandedAt = now;
+                                  handler.postDelayed(Island.this::refresh, 250);
+                                  return true;
+                              }
+                          if (shown.open != null) send(shown.open);
+                          else if (shown.intent != null) try { startActivity(shown.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ex) {}
                           expanded = false; alertEnd = 0;
                       }
                       refresh();
@@ -960,6 +1084,94 @@ jobs:
            android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
            android:fillColor="#00000000"
            android:pathData="M15.0,16.0a3.0,3.0 0 1,0 6.0,0a3.0,3.0 0 1,0 -6.0,0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_skip_back.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M19 20 9 12 19 4 19 20z"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M5.0,19.0L5.0,5.0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_skip_forward.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M5 4 15 12 5 20 5 4z"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M19.0,5.0L19.0,19.0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_play.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M6 3 20 12 6 21 6 3z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_pause.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M15.0,4.0h2.0a1.0,1.0 0 0 1 1.0,1.0v14.0a1.0,1.0 0 0 1 -1.0,1.0h-2.0a1.0,1.0 0 0 1 -1.0,-1.0v-14.0a1.0,1.0 0 0 1 1.0,-1.0z"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7.0,4.0h2.0a1.0,1.0 0 0 1 1.0,1.0v14.0a1.0,1.0 0 0 1 -1.0,1.0h-2.0a1.0,1.0 0 0 1 -1.0,-1.0v-14.0a1.0,1.0 0 0 1 1.0,-1.0z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_square.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M5.0,3.0h14.0a2.0,2.0 0 0 1 2.0,2.0v14.0a2.0,2.0 0 0 1 -2.0,2.0h-14.0a2.0,2.0 0 0 1 -2.0,-2.0v-14.0a2.0,2.0 0 0 1 2.0,-2.0z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_x.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M18 6 6 18"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="m6 6 12 12"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_phone_off.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M22.0,2.0L2.0,22.0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="108dp" android:height="108dp"
+           android:viewportWidth="108" android:viewportHeight="108">
+          <path android:fillColor="#1C1C1E" android:pathData="M0,0h108v108h-108z"/>
+          <path android:fillColor="#000000" android:pathData="M36,42h36a12,12 0 0 1 0,24h-36a12,12 0 0 1 0,-24z"/>
+          <path android:fillColor="#7C4DFF" android:pathData="M37,49a5,5 0 1,0 0.1,0z"/>
+          <path android:fillColor="#00E676" android:pathData="M72,50.5a3.5,3.5 0 1,0 0.1,0z"/>
           </vector>
           EOF
       - name: Build APK
