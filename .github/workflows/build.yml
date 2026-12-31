@@ -1,5 +1,7 @@
 name: Build Island
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -25,8 +27,9 @@ jobs:
           android {
               namespace 'com.vel.island'
               compileSdk 34
-              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 5; versionName '2.3.0' }
+              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 100 + ((System.getenv('GITHUB_RUN_NUMBER') ?: '0') as int); versionName '2.4.0' }
           }
+          dependencies { implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1' }
           EOF
 
           cat > app/src/main/res/values/strings.xml <<'EOF'
@@ -38,7 +41,8 @@ jobs:
           cat > app/src/main/res/xml/access.xml <<'EOF'
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeWindowStateChanged"
-              android:accessibilityFeedbackType="feedbackGeneric" />
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="true" android:accessibilityFlags="flagDefault" />
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -61,10 +65,33 @@ jobs:
                   android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
                 <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
               </service>
+              <activity android:name=".Scan" android:exported="false" android:label="Vel Scan"/>
             </application>
           </manifest>
           EOF
 
+          cat > app/src/main/java/com/vel/island/Crash.java <<'EOF'
+          package com.vel.island;
+          import android.content.Context;
+
+          public class Crash implements Thread.UncaughtExceptionHandler {
+              final Context app; final Thread.UncaughtExceptionHandler old;
+              Crash(Context app, Thread.UncaughtExceptionHandler old) { this.app = app; this.old = old; }
+              static void watch(Context c) {
+                  Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+                  if (!(old instanceof Crash)) Thread.setDefaultUncaughtExceptionHandler(new Crash(c.getApplicationContext(), old));
+              }
+              static void save(Context c, Throwable e) {
+                  String log = android.util.Log.getStackTraceString(e);
+                  c.getSharedPreferences("crash", 0).edit().putString("log", log.substring(0, Math.min(1500, log.length()))).apply();
+              }
+              @Override public void uncaughtException(Thread t, Throwable e) {
+                  save(app, e);
+                  app.getSharedPreferences("crash", 0).edit().commit();
+                  if (old != null) old.uncaughtException(t, e);
+              }
+          }
+          EOF
           cat > app/src/main/java/com/vel/island/Notes.java <<'EOF'
           package com.vel.island;
           import android.service.notification.*;
@@ -91,14 +118,23 @@ jobs:
               SharedPreferences sp;
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  Crash.watch(this);
                   sp = getSharedPreferences("s", 0);
                   root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setPadding(44, 110, 44, 80);
                   text(root, "Vel", 40, Color.WHITE);
-                  text(root, "Dynamic island · 2.3.0", 14, 0xFF8E8E93);
+                  text(root, "Dynamic island · 2.4.0", 14, 0xFF8E8E93);
+                  String crash = getSharedPreferences("crash", 0).getString("log", null);
+                  if (crash != null) {
+                      section("Last crash (screenshot this)");
+                      text(card, crash, 11, 0xFFFF6B6B);
+                  }
                   section("Power");
                   toggle("Island", "power");
+                  section("Update");
+                  text(card, "Download latest version   ›", 17, Color.WHITE).setOnClickListener(x -> startActivity(new Intent(Intent.ACTION_VIEW,
+                          android.net.Uri.parse("https://github.com/velev29/velev/releases/latest/download/app-debug.apk"))));
                   section("Permissions");
                   button("Accessibility", Settings.ACTION_ACCESSIBILITY_SETTINGS);
                   button("Notification access", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
@@ -201,7 +237,7 @@ jobs:
 
               final SharedPreferences.OnSharedPreferenceChangeListener changed = (s, k) -> {
                   if (anim != null) anim.cancel();
-                  expanded = false; toW = -1; curW = 0; refresh();
+                  try { expanded = false; toW = -1; curW = 0; refresh(); } catch (Exception e) { Crash.save(Island.this, e); }
               };
               final BroadcastReceiver events = new BroadcastReceiver() {
                   @Override public void onReceive(Context c, Intent i) {
@@ -269,6 +305,7 @@ jobs:
 
               @Override protected void onServiceConnected() {
                   self = this;
+                  Crash.watch(this);
                   started = SystemClock.uptimeMillis();
                   sp = getSharedPreferences("s", 0);
                   wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -391,6 +428,30 @@ jobs:
               }
 
               String current = "";
+              long toolsUntil;
+
+              void tools() { toolsUntil = SystemClock.uptimeMillis() + 8000; expanded = true; expandedAt = SystemClock.uptimeMillis(); refresh(); }
+
+              void screenshot() {
+                  toolsUntil = 0; expanded = false; refresh();
+                  pill.setVisibility(View.INVISIBLE);
+                  handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT), 500);
+                  handler.postDelayed(() -> pill.setVisibility(View.VISIBLE), 1500);
+              }
+
+              // reads the visible text once, only when the person taps Scan
+              void read(android.view.accessibility.AccessibilityNodeInfo n, StringBuilder out, int depth) {
+                  if (n == null || depth > 40 || out.length() > 6000) return;
+                  if (n.isVisibleToUser() && !n.isPassword() && n.getText() != null) out.append(n.getText()).append('\n');
+                  for (int i = 0; i < n.getChildCount(); i++) read(n.getChild(i), out, depth + 1);
+              }
+
+              void scan() {
+                  StringBuilder out = new StringBuilder();
+                  read(getRootInActiveWindow(), out, 0);
+                  toolsUntil = 0; expanded = false; refresh();
+                  startActivity(new Intent(this, Scan.class).putExtra("text", out.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+              }
               Item prev;
               final Set<String> seen = new HashSet<>();
 
@@ -418,12 +479,13 @@ jobs:
                   Item next = items.isEmpty() ? null : items.get(at);
                   if (next != null) current = next.key;
                   if (alert != null && now < alertEnd) next = alert;
+                  if (now < toolsUntil && expanded) next = new Item("tools", "scan-text", "Quick tools", 0xFF7C4DFF, 10);
                   if (next == null) expanded = false;
                   boolean fresh = next == null ? shown != null : shown == null || !next.key.equals(shown.key);
                   if (fresh) prev = shown;
                   shown = next;
                   float w = dp(sp.getInt("w", 120)), h = dp(sp.getInt("h", 30));
-                  if (expanded) { w = dp(320); h = dp(next.key.equals("music") || !next.actions.isEmpty() || next.key.equals("torch") ? 128 : 76); }
+                  if (expanded) { w = dp(320); h = dp(next.key.equals("music") || !next.actions.isEmpty() || next.key.equals("torch") || next.key.equals("tools") ? 128 : 76); }
                   else if (next != null) w = Math.max(w, dp(sp.getInt("aw", 170)));
                   if (w != toW || h != toH || fresh) morph(w, h, fresh);
                   pill.invalidate();
@@ -433,6 +495,7 @@ jobs:
                   if (anim != null) anim.cancel();
                   float fromW = curW == 0 ? w : curW, fromH = curH == 0 ? h : curH;
                   toW = w; toH = h;
+                  curW = fromW; curH = fromH; // never draw at size zero
                   if (fresh) fade = 0;
                   float startFade = fade;
                   window(Math.max(fromW, w) * 1.04f, Math.max(fromH, h) * 1.08f);
@@ -491,7 +554,14 @@ jobs:
               List<Btn> buttons(Item it, float w, float h) {
                   List<Btn> l = new ArrayList<>();
                   float y = h - dp(30);
-                  if (it.key.equals("music") && player != null) {
+                  if (it.key.equals("tools")) {
+                      l.add(new Btn("camera", null, w * .25f, y, () -> {
+                          toolsUntil = 0; expanded = false;
+                          try { startActivity(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) {}
+                      }));
+                      l.add(new Btn("image", null, w * .5f, y, Island.this::screenshot));
+                      l.add(new Btn("scan-text", null, w * .75f, y, Island.this::scan));
+                  } else if (it.key.equals("music") && player != null) {
                       MediaController.TransportControls t = player.getTransportControls();
                       PlaybackState s = player.getPlaybackState();
                       boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
@@ -533,6 +603,9 @@ jobs:
 
                   @Override protected void onDraw(Canvas c) {
                       float w = curW, h = curH, x = (getWidth() - w) / 2, r = Math.min(h / 2, dp(32));
+                      if (w < 1 || h < 1) return;
+                      int saved = c.save();
+                      try {
                       p.setShader(null);
                       for (int i = Math.min(items.size(), 3) - 1; i > 0 && shown != null; i--) {
                           p.setColor(i == 1 ? 0xF02C2C31 : 0xC01C1C20);
@@ -546,6 +619,8 @@ jobs:
                       // old card slides away while the new one fades in
                       if (prev != null && fade < 1) content(c, prev, w, h, 1 - fade, -fade * h * .5f);
                       if (shown != null) { content(c, shown, w, h, fade, (1 - fade) * h * .5f); postInvalidateDelayed(shown.key.equals("music") ? 16 : 40); }
+                      } catch (Exception e) { Crash.save(getContext(), e); }
+                      c.restoreToCount(saved);
                   }
 
                   void content(Canvas c, Item it, float w, float h, float f, float dy) {
@@ -614,9 +689,12 @@ jobs:
                   }
 
                   @Override public boolean onTouchEvent(MotionEvent e) {
-                      if (e.getAction() == MotionEvent.ACTION_OUTSIDE) { if (expanded) { expanded = false; refresh(); } return true; }
+                      if (e.getAction() == MotionEvent.ACTION_OUTSIDE) { if (expanded) { toolsUntil = 0; expanded = false; refresh(); } return true; }
                       if (e.getAction() == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); }
-                      if (e.getAction() != MotionEvent.ACTION_UP || shown == null) return true;
+                      if (e.getAction() != MotionEvent.ACTION_UP) return true;
+                      // hold the island (or tap it when empty) for the tools
+                      if (!expanded && (shown == null || e.getEventTime() - e.getDownTime() > 450)) { tools(); return true; }
+                      if (shown == null) return true;
                       float moved = e.getX() - downX;
                       long now = SystemClock.uptimeMillis();
                       if (Math.abs(moved) > dp(30)) {
@@ -639,7 +717,7 @@ jobs:
                               }
                           if (shown.open != null) send(shown.open);
                           else if (shown.intent != null) try { startActivity(shown.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ex) {}
-                          expanded = false; alertEnd = 0;
+                          expanded = false; alertEnd = 0; toolsUntil = 0;
                       }
                       refresh();
                       return true;
@@ -1174,9 +1252,127 @@ jobs:
           <path android:fillColor="#00E676" android:pathData="M72,50.5a3.5,3.5 0 1,0 0.1,0z"/>
           </vector>
           EOF
+          cat > app/src/main/java/com/vel/island/Scan.java <<'EOF'
+          package com.vel.island;
+          import android.app.Activity;
+          import android.app.SearchManager;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.*;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+          public class Scan extends Activity {
+              EditText box;
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Crash.watch(this);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setPadding(40, 100, 40, 40);
+                  button(l, "Search Google (selected or all)", () -> {
+                      String q = picked();
+                      if (q.length() > 0) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q.substring(0, Math.min(300, q.length()))))));
+                  });
+                  button(l, "Copy", () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("scan", picked())));
+                  button(l, "Scan text from a photo", () -> {
+                      try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 1); } catch (Exception e) {}
+                  });
+                  box = new EditText(this);
+                  box.setHint("Scanned text appears here");
+                  box.setText(getIntent().getStringExtra("text"));
+                  ScrollView s = new ScrollView(this);
+                  s.addView(box);
+                  l.addView(s);
+                  setContentView(l);
+              }
+              void button(LinearLayout l, String t, Runnable r) {
+                  Button v = new Button(this);
+                  v.setText(t);
+                  v.setOnClickListener(x -> r.run());
+                  l.addView(v);
+              }
+              String picked() {
+                  String s = box.getText().toString();
+                  int a = box.getSelectionStart(), z = box.getSelectionEnd();
+                  return (a >= 0 && z > a ? s.substring(a, z) : s).trim();
+              }
+              void open(Intent i) { try { startActivity(i); } catch (Exception e) {} }
+              @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (res != RESULT_OK || data == null || data.getData() == null) return;
+                  try {
+                      TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromFilePath(this, data.getData()))
+                              .addOnSuccessListener(t -> box.setText(t.getText().isEmpty() ? "No text found" : t.getText()))
+                              .addOnFailureListener(e -> box.setText("Couldn't scan yet. Check your internet and try again."));
+                  } catch (Exception e) { box.setText("Couldn't open that picture"); }
+              }
+          }
+          EOF
+          cat > app/src/main/res/drawable/i_camera.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M9.0,13.0a3.0,3.0 0 1,0 6.0,0a3.0,3.0 0 1,0 -6.0,0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_image.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M5.0,3.0h14.0a2.0,2.0 0 0 1 2.0,2.0v14.0a2.0,2.0 0 0 1 -2.0,2.0h-14.0a2.0,2.0 0 0 1 -2.0,-2.0v-14.0a2.0,2.0 0 0 1 2.0,-2.0z"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7.0,9.0a2.0,2.0 0 1,0 4.0,0a2.0,2.0 0 1,0 -4.0,0"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_scan_text.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp"
+           android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M3 7V5a2 2 0 0 1 2-2h2"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M17 3h2a2 2 0 0 1 2 2v2"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M21 17v2a2 2 0 0 1-2 2h-2"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7 21H5a2 2 0 0 1-2-2v-2"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7 8h8"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7 12h10"/>
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
+           android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M7 16h6"/>
+          </vector>
+          EOF
+          echo 'android.useAndroidX=true' > gradle.properties
       - name: Build APK
         run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: VelIsland
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release
+        run: gh release create "v${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --title "Vel build ${{ github.run_number }}" --notes "Latest build" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
