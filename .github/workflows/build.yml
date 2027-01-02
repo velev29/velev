@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'com.vel.island'
               compileSdk 34
-              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 100 + ((System.getenv('GITHUB_RUN_NUMBER') ?: '0') as int); versionName '2.7.0' }
+              defaultConfig { applicationId 'com.vel.island'; minSdk 29; targetSdk 34; versionCode 100 + ((System.getenv('GITHUB_RUN_NUMBER') ?: '0') as int); versionName '2.9.0' }
           }
           dependencies { implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1' }
           EOF
@@ -174,7 +174,7 @@ jobs:
                   pp.gravity = Gravity.CENTER_HORIZONTAL;
                   pill.setLayoutParams(pp);
                   text(hero, Island.self != null ? "Island is running" : "Island needs Accessibility", 16, Color.WHITE).setGravity(Gravity.CENTER);
-                  text(hero, "Version 2.7.0", 12, 0xFFBBB3E0).setGravity(Gravity.CENTER);
+                  text(hero, "Version 2.9.0", 12, 0xFFBBB3E0).setGravity(Gravity.CENTER);
 
                   LinearLayout bar = new LinearLayout(this);
                   String[] names = {"Home", "Design", "Activities"};
@@ -1604,6 +1604,32 @@ jobs:
                   return out;
               }
 
+              static JSONObject query(String collection, String field, String value) throws Exception {
+                  return new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", collection)))
+                          .put("where", new JSONObject().put("fieldFilter", new JSONObject().put("field", new JSONObject().put("fieldPath", field))
+                                  .put("op", "EQUAL").put("value", new JSONObject().put("stringValue", value))));
+              }
+              static JSONArray run(Context c, String parent, JSONObject q) throws Exception {
+                  JSONArray r = new JSONArray(db(c, "POST", parent + ":runQuery", new JSONObject().put("structuredQuery", q))), out = new JSONArray();
+                  for (int i = 0; i < r.length(); i++) if (r.getJSONObject(i).has("document")) out.put(r.getJSONObject(i).getJSONObject("document"));
+                  return out;
+              }
+              static int count(Context c, String collection, String field, String value) throws Exception {
+                  JSONObject q = new JSONObject().put("structuredAggregationQuery", new JSONObject().put("structuredQuery", query(collection, field, value))
+                          .put("aggregations", new JSONArray().put(new JSONObject().put("alias", "n").put("count", new JSONObject()))));
+                  return new JSONArray(db(c, "POST", ":runAggregationQuery", q)).getJSONObject(0).getJSONObject("result")
+                          .getJSONObject("aggregateFields").getJSONObject("n").getInt("integerValue");
+              }
+              // one page of posts older than a time, newest first
+              static JSONArray older(Context c, long before, int n) throws Exception {
+                  JSONObject q = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "posts")))
+                          .put("where", new JSONObject().put("fieldFilter", new JSONObject().put("field", new JSONObject().put("fieldPath", "t"))
+                                  .put("op", "LESS_THAN").put("value", new JSONObject().put("integerValue", String.valueOf(before)))))
+                          .put("orderBy", new JSONArray().put(new JSONObject().put("field", new JSONObject().put("fieldPath", "t")).put("direction", "DESCENDING")))
+                          .put("limit", n);
+                  return run(c, "", q);
+              }
+
               // documents newer than a time; costs very little when there is nothing new
               static JSONArray since(Context c, String parent, String collection, long t) throws Exception {
                   JSONObject q = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", collection)))
@@ -1691,16 +1717,16 @@ jobs:
                       LinearLayout nav = new LinearLayout(this);
                       nav.setBackground(squircle(card));
                       nav.setPadding(8, 8, 8, 8);
-                      String[] names = {"Home", "Chats", "Create", "Profile"};
+                      String[] names = {"house", "send", "plus", "user"};
                       Runnable[] go = {this::home, this::chats, this::create, this::profile};
                       for (int i = 0; i < 4; i++) {
                           final int n = i;
-                          TextView v = new TextView(this);
-                          v.setText(names[i]); v.setGravity(Gravity.CENTER); v.setPadding(0, 32, 0, 32);
-                          v.setTextColor(i == t ? Color.WHITE : fg);
+                          ImageView v = icon(names[i], i == t ? Color.WHITE : fg);
+                          v.setPadding(0, 32, 0, 32);
                           if (i == t) v.setBackground(squircle(ACCENT));
                           v.setOnClickListener(x -> go[n].run());
-                          nav.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+                          nav.addView(v, new LinearLayout.LayoutParams(0, dp(52), 1));
+                          v.setPadding(0, dp(14), 0, dp(14));
                       }
                       root.addView(nav);
                   }
@@ -1781,10 +1807,18 @@ jobs:
               }
 
               void login() {
-                  screen("Welcome to Vel", -1);
+                  screen("", -1);
+                  ImageView logo = new ImageView(this);
+                  logo.setImageResource(getResources().getIdentifier("icon", "drawable", getPackageName()));
+                  logo.setClipToOutline(true); logo.setBackground(squircle(card));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(110), dp(110));
+                  lp.gravity = Gravity.CENTER_HORIZONTAL; lp.topMargin = dp(40);
+                  list.addView(logo, lp);
+                  TextView t = text(list, "vel", 52);
+                  t.setGravity(Gravity.CENTER); t.setTypeface(Typeface.DEFAULT_BOLD);
                   EditText mail = field(list, "Email", 0x21), pass = field(list, "Password (6+ characters)", 0x81);
-                  for (boolean make : new boolean[]{false, true})
-                      button(list, make ? "Create account" : "Sign in", !make, () -> {
+                  for (boolean make : new boolean[]{true, false})
+                      button(list, make ? "Create account" : "Sign in", make, () -> {
                           String m = val(mail), p = pass.getText().toString();
                           bg(() -> {
                               Api.auth(this, make, m, p);
@@ -1817,6 +1851,10 @@ jobs:
 
               void home() {
                   screen("vel", 0);
+                  button(list, "♡  Activity", false, this::activity).getLayoutParams().width = -2;
+                  TextView plus = button(list, "+  Create", false, this::create);
+                  plus.getLayoutParams().width = -2;
+                  ((LinearLayout.LayoutParams) plus.getLayoutParams()).gravity = Gravity.END;
                   EditText search = field(list, "Search people and posts", 1);
                   LinearLayout feed = column(list);
                   search.addTextChangedListener(new android.text.TextWatcher() {
@@ -1829,60 +1867,180 @@ jobs:
                           }
                       }
                   });
-                  int here = page;
+                  oldest = Long.MAX_VALUE; loading = false;
+                  more(feed, page);
+                  scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> { if (tab == 0 && y + scroll.getHeight() > list.getHeight() - dp(500)) more(feed, page); });
+              }
+              long oldest;
+              boolean loading;
+              void more(LinearLayout feed, int here) {
+                  if (loading || oldest == 0 || here != page) return;
+                  loading = true;
                   bg(() -> {
-                      JSONArray d = new JSONArray();
-                      try { d = Api.latest(this, "posts", 20); }
-                      catch (Exception e) { ui.post(() -> toast("Couldn't load posts: " + e.getMessage())); }
-                      JSONArray got = d;
+                      JSONArray d;
+                      try { d = Api.older(this, oldest, 10); }
+                      catch (Exception e) { ui.post(() -> { loading = false; toast("Couldn't load posts: " + e.getMessage()); }); return; }
                       ui.post(() -> {
                           if (here != page) return;
-                          for (int i = 0; i < got.length(); i++) {
-                              JSONObject o = got.optJSONObject(i);
+                          for (int i = 0; i < d.length(); i++) {
+                              JSONObject o = d.optJSONObject(i);
                               String path = o.optString("name");
-                              post(feed, Api.get(o, "name"), Api.get(o, "text"), Api.get(o, "img"), path.substring(path.lastIndexOf('/') + 1), false);
+                              post(feed, Api.get(o, "name"), Api.get(o, "text"), Api.get(o, "img"), path.substring(path.lastIndexOf('/') + 1), false, Api.get(o, "uid"));
+                              oldest = Long.parseLong("0" + Api.get(o, "t"));
                           }
-                          if (getSharedPreferences("s", 0).getBoolean("npc", true))
-                              for (int i = 0; i < NPC.length; i++) post(feed, NPC[i], SAID[i], "", "npc" + i, true);
+                          loading = false;
+                          if (d.length() < 10) {
+                              oldest = 0;
+                              if (getSharedPreferences("s", 0).getBoolean("npc", true))
+                                  for (int i = 0; i < NPC.length; i++) post(feed, NPC[i], SAID[i], "", "npc" + i, true, "");
+                          }
                       });
                   });
               }
-              void post(LinearLayout feed, String name, String body, String img, String id, boolean demo) {
+
+              void post(LinearLayout feed, String name, String body, String img, String id, boolean demo, String uid) {
                   if (sp.getStringSet("blocked", new HashSet<>()).contains(name)) return;
-                  LinearLayout c = column(feed);
-                  c.setBackground(squircle(card));
-                  c.setPadding(28, 12, 28, 24);
+                  Bitmap photo = img.isEmpty() ? null : image(img);
+                  Cut c = new Cut(photo, !body.isEmpty());
                   c.setTag((name + " " + body).toLowerCase(Locale.ROOT));
-                  LinearLayout top = new LinearLayout(this);
-                  top.addView(face(name, 100));
-                  TextView who = new TextView(this);
-                  who.setText("@" + name + (demo ? "\nDemo account" : "")); who.setTextColor(fg); who.setPadding(24, 8, 0, 0);
-                  top.addView(who);
-                  add(c, top);
-                  text(c, body, 15);
-                  if (!img.isEmpty()) {
-                      ImageView v = new ImageView(this);
-                      v.setImageBitmap(image(img)); v.setAdjustViewBounds(true);
-                      add(c, v);
+                  add(feed, c);
+                  ImageView pic = face(name, dp(52));
+                  pic.setBackground(oval(Color.HSVToColor(new float[]{Math.abs(name.hashCode() % 360), .45f, 1})));
+                  c.put(pic, dp(52), dp(52), dp(2), dp(2), Gravity.TOP);
+                  LinearLayout who = new LinearLayout(this);
+                  who.setGravity(Gravity.CENTER_VERTICAL);
+                  TextView n = new TextView(this);
+                  n.setText(demo ? name + " · demo" : name); n.setTextColor(fg); n.setTypeface(Typeface.DEFAULT_BOLD);
+                  who.addView(n);
+                  if (!demo) badge(who, uid);
+                  c.put(who, -2, dp(36), dp(72), dp(6), Gravity.TOP);
+                  TextView words = new TextView(this);
+                  words.setText(body); words.setTextSize(14); words.setTextColor(fg);
+                  words.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                  if (photo != null) {
+                      words.setTextSize(12); words.setMaxLines(3);
+                      FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, dp(48), Gravity.BOTTOM);
+                      lp.leftMargin = dp(218);
+                      c.addView(words, lp);
+                  } else {
+                      words.setPadding(dp(16), dp(68), dp(16), dp(62));
+                      c.addView(words, new FrameLayout.LayoutParams(-1, -2));
                   }
+                  words.setOnClickListener(v -> words.setMaxLines(words.getMaxLines() == 3 && photo != null ? 20 : words.getMaxLines()));
                   Set<String> liked = new HashSet<>(sp.getStringSet("liked", new HashSet<>()));
-                  TextView like = text(c, liked.contains(id) ? "♥ Liked" : "♡ Like", 14);
+                  TextView like = new TextView(this);
+                  like.setText(liked.contains(id) ? "♥ Liked" : "♡ Like"); like.setTextColor(fg); like.setGravity(Gravity.CENTER);
+                  like.setBackground(squircle(bg));
+                  c.put(like, dp(92), dp(36), dp(10), dp(10), Gravity.BOTTOM);
                   like.setOnClickListener(v -> {
                       if (!liked.remove(id)) liked.add(id);
                       sp.edit().putStringSet("liked", new HashSet<>(liked)).apply();
+                      boolean now = liked.contains(id);
+                      if (!demo) bg(() -> {
+                          try {
+                              if (!now) Api.db(this, "DELETE", "likes/" + id + "_" + me, null);
+                              else { Api.db(this, "POST", "likes?documentId=" + id + "_" + me, Api.doc("post", id, "by", me, "to", uid)); notify(uid, "liked your post"); }
+                          } catch (Api.Fail e) { if (e.code != 409) throw e; }
+                      });
                       like.setText(liked.contains(id) ? "♥ Liked" : "♡ Like");
+                      like.setScaleX(1.35f); like.setScaleY(1.35f);
+                      like.animate().scaleX(1).scaleY(1).setInterpolator(new android.view.animation.OvershootInterpolator()).setDuration(350);
                   });
-                  if (!demo && !name.equals(myName)) top.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("@" + name)
+                  if (!demo) {
+                      who.setOnClickListener(v -> person(uid, name));
+                      pic.setOnClickListener(v -> person(uid, name));
+                      TextView talk = new TextView(this), again = new TextView(this);
+                      talk.setText("💬"); again.setText("↻");
+                      for (TextView t : new TextView[]{talk, again}) { t.setTextColor(fg); t.setGravity(Gravity.CENTER); t.setBackground(squircle(bg)); }
+                      c.put(talk, dp(44), dp(36), dp(108), dp(10), Gravity.BOTTOM);
+                      c.put(again, dp(44), dp(36), dp(158), dp(10), Gravity.BOTTOM);
+                      talk.setOnClickListener(v -> comments(id, uid));
+                      again.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Repost this?").setPositiveButton("Repost", (d, w) -> bg(() -> {
+                          String words2 = "↻ @" + name + ": " + body;
+                          Api.db(this, "POST", "posts", Api.doc("uid", me, "name", myName, "text", words2.substring(0, Math.min(500, words2.length())), "img", img, "t", System.currentTimeMillis()));
+                          notify(uid, "reposted your post");
+                          ui.post(() -> toast("Reposted"));
+                      })).setNegativeButton("Cancel", null).show());
+                  }
+                  if (!demo && !name.equals(myName)) like.setOnLongClickListener(v -> { new AlertDialog.Builder(this).setTitle("@" + name)
                           .setPositiveButton("Report post", (d, w) -> bg(() -> {
                               Api.db(this, "POST", "reports", Api.doc("from", me, "post", id));
                               ui.post(() -> toast("Reported"));
                           }))
                           .setNegativeButton("Block", (d, w) -> {
-                              Set<String> s = new HashSet<>(sp.getStringSet("blocked", new HashSet<>()));
-                              s.add(name);
-                              sp.edit().putStringSet("blocked", s).apply();
+                              Set<String> blocked = new HashSet<>(sp.getStringSet("blocked", new HashSet<>()));
+                              blocked.add(name);
+                              sp.edit().putStringSet("blocked", blocked).apply();
                               home();
-                          }).show());
+                          }).show(); return true; });
+                  c.setAlpha(0); c.setTranslationY(dp(30));
+                  c.animate().alpha(1).translationY(0).setDuration(350);
+              }
+
+              int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+              GradientDrawable oval(int color) { GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL); g.setColor(color); return g; }
+              ImageView icon(String name, int color) {
+                  ImageView v = new ImageView(this);
+                  v.setImageResource(getResources().getIdentifier("i_" + name, "drawable", getPackageName()));
+                  v.setColorFilter(color);
+                  return v;
+              }
+              // blue tick: only accounts listed in Firebase under "verified", which the app can't write
+              final Map<String, Boolean> ticks = new HashMap<>();
+              void badge(ViewGroup to, String uid) {
+                  TextView v = new TextView(this);
+                  v.setText("✓"); v.setTextSize(11); v.setTextColor(Color.WHITE); v.setGravity(Gravity.CENTER);
+                  v.setBackground(oval(0xFF1D9BF0));
+                  v.setVisibility(Boolean.TRUE.equals(ticks.get(uid)) ? View.VISIBLE : View.GONE);
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(18), dp(18));
+                  p.leftMargin = dp(6);
+                  to.addView(v, p);
+                  if (!ticks.containsKey(uid) && !uid.isEmpty()) bg(() -> {
+                      boolean yes = true;
+                      try { Api.db(this, "GET", "verified/" + uid, null); } catch (Api.Fail e) { yes = false; }
+                      boolean got = yes;
+                      ui.post(() -> { ticks.put(uid, got); v.setVisibility(got ? View.VISIBLE : View.GONE); });
+                  });
+              }
+
+              // card cut out around the profile picture, with a stepped corner for the caption
+              class Cut extends FrameLayout {
+                  final Bitmap photo; final boolean step;
+                  final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                  Cut(Bitmap photo, boolean caption) {
+                      super(Chat.this);
+                      this.photo = photo; step = photo != null && caption;
+                      setWillNotDraw(false);
+                      if (photo != null) setMinimumHeight(dp(330));
+                  }
+                  void put(View v, int w, int h, int x, int y, int side) {
+                      FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h, side | Gravity.LEFT);
+                      lp.leftMargin = x;
+                      if (side == Gravity.TOP) lp.topMargin = y; else lp.bottomMargin = y;
+                      addView(v, lp);
+                  }
+                  @Override protected void onDraw(Canvas canvas) {
+                      float d = getResources().getDisplayMetrics().density, w = getWidth() / d, h = getHeight() / d, low = step ? h - 52 : h;
+                      Path q = new Path();
+                      q.moveTo(70, 44); q.lineTo(w - 30, 44); q.quadTo(w, 44, w, 74);
+                      q.lineTo(w, low - 30); q.quadTo(w, low, w - 30, low);
+                      if (step) { q.lineTo(234, low); q.quadTo(208, low, 204, low + 26); q.quadTo(200, h, 174, h); }
+                      q.lineTo(30, h); q.quadTo(0, h, 0, h - 28);
+                      q.lineTo(0, 94); q.quadTo(0, 64, 28, 64);
+                      q.arcTo(-8, -8, 64, 64, 90, -64, false);
+                      q.close();
+                      Matrix m = new Matrix(); m.setScale(d, d); q.transform(m);
+                      canvas.save();
+                      canvas.clipPath(q);
+                      canvas.drawColor(card);
+                      if (photo != null) {
+                          float k = Math.max(getWidth() / (float) photo.getWidth(), getHeight() / (float) photo.getHeight());
+                          Matrix fit = new Matrix(); fit.setScale(k, k);
+                          fit.postTranslate((getWidth() - photo.getWidth() * k) / 2, (getHeight() - photo.getHeight() * k) / 2);
+                          canvas.drawBitmap(photo, fit, paint);
+                      }
+                      canvas.restore();
+                  }
               }
 
               void create() {
@@ -1954,12 +2112,26 @@ jobs:
               void talk(String id, String name) {
                   boolean group = id.startsWith("g-");
                   screen("‹ " + (group ? "" : "@") + name, -1);
-                  peer = id; last = 0; seen.clear();
+                  peer = id; last = 0; seen.clear(); mineT = 0; lastT = 0; receipt = null;
                   root.getChildAt(0).setOnClickListener(v -> chats());
                   String room = group ? id : me.compareTo(id) < 0 ? me + "_" + id : id + "_" + me;
-                  EditText box = field(root, "Message", 0x4001);
+                  TextView state = (TextView) root.getChildAt(0);
+                  if (!group) {
+                      TextView options = button(root, "⋮  Options", false, () -> options(id, name));
+                      root.removeView(options); root.addView(options, 1);
+                      options.getLayoutParams().width = -2;
+                  }
+                  LinearLayout bar = new LinearLayout(this);
+                  EditText box = new EditText(this);
+                  box.setHint("Message"); box.setInputType(0x4001); box.setTextColor(fg); box.setHintTextColor(0xFF8E8E93);
+                  box.setPadding(40, 32, 40, 32); box.setBackground(squircle(card));
+                  bar.addView(box, new LinearLayout.LayoutParams(0, -2, 1));
+                  ImageView send = icon("send", Color.WHITE);
+                  send.setBackground(squircle(ACCENT)); send.setPadding(dp(13), dp(13), dp(13), dp(13));
+                  bar.addView(send, new LinearLayout.LayoutParams(dp(52), dp(52)));
+                  add(root, bar);
                   box.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1000)});
-                  button(root, "Send", true, () -> {
+                  send.setOnClickListener(v -> {
                       String s = val(box);
                       if (s.isEmpty()) return;
                       box.setText("");
@@ -1978,9 +2150,24 @@ jobs:
                       });
                   });
                   poll = new Runnable() {
+                      int turn;
                       @Override public void run() {
+                          boolean check = turn++ % 3 == 0;
                           bg(() -> {
+                              if (check && !group) {
+                                  long now = System.currentTimeMillis(), seenAt = number("reads/" + room + "_" + id), active = number("status/" + id);
+                                  Api.db(Chat.this, "PATCH", "status/" + me, Api.doc("t", now));
+                                  ui.post(() -> {
+                                      if (!id.equals(peer)) return;
+                                      state.setText("‹ @" + name + (now - active < 120000 ? "  ● online" : "  ○ offline"));
+                                      if (receipt != null) receipt.setText(seenAt >= mineT ? "Seen" : "Delivered");
+                                  });
+                              }
                               JSONArray d = Api.since(Chat.this, "chats/" + room, "messages", Math.max(0, last - 30000));
+                              if (d.length() > 0 && !group) {
+                                  long top = Long.parseLong("0" + Api.get(d.optJSONObject(d.length() - 1), "t"));
+                                  if (top > last) Api.db(Chat.this, "PATCH", "reads/" + room + "_" + me, Api.doc("by", me, "t", top));
+                              }
                               ui.post(() -> { if (id.equals(peer)) show(d, group); });
                           });
                           ui.removeCallbacks(this);
@@ -1989,6 +2176,113 @@ jobs:
                   };
                   poll.run();
               }
+              long mineT, lastT;
+              TextView receipt;
+              long number(String path) throws Exception {
+                  try { return Long.parseLong("0" + Api.get(new JSONObject(Api.db(this, "GET", path, null)), "t")); }
+                  catch (Api.Fail e) { if (e.code == 404) return 0; throw e; }
+              }
+              // tells someone about a like, follow, comment or repost
+              void notify(String to, String what) throws Exception {
+                  if (!to.equals(me)) Api.db(this, "POST", "users/" + to + "/activity", Api.doc("by", me, "name", myName, "what", what, "t", System.currentTimeMillis()));
+              }
+              void follow(String uid) {
+                  bg(() -> {
+                      try {
+                          Api.db(this, "POST", "follows?documentId=" + me + "_" + uid, Api.doc("by", me, "to", uid));
+                          notify(uid, "started following you");
+                          ui.post(() -> toast("Following"));
+                      } catch (Api.Fail e) {
+                          if (e.code != 409) throw e;
+                          Api.db(this, "DELETE", "follows/" + me + "_" + uid, null);
+                          ui.post(() -> toast("Unfollowed"));
+                      }
+                  });
+              }
+              void stats(String uid) {
+                  TextView v = text(list, "…", 15);
+                  v.setGravity(Gravity.CENTER);
+                  bg(() -> {
+                      String t = Api.count(this, "posts", "uid", uid) + " posts     " + Api.count(this, "follows", "to", uid) + " followers     "
+                              + Api.count(this, "follows", "by", uid) + " following     " + Api.count(this, "likes", "to", uid) + " likes";
+                      ui.post(() -> v.setText(t));
+                  });
+              }
+              void person(String uid, String name) {
+                  if (uid.equals(me)) { profile(); return; }
+                  screen("@" + name, -1);
+                  ImageView pic = face(name, dp(100));
+                  list.addView(pic, new LinearLayout.LayoutParams(dp(100), dp(100)));
+                  LinearLayout line = new LinearLayout(this);
+                  badge(line, uid);
+                  add(list, line);
+                  stats(uid);
+                  TextView bio = text(list, "", 14);
+                  bg(() -> {
+                      try { String got = Api.get(new JSONObject(Api.db(this, "GET", "profiles/" + uid, null)), "bio"); ui.post(() -> bio.setText(got)); }
+                      catch (Api.Fail e) {}
+                  });
+                  button(list, "Follow / Unfollow", true, () -> follow(uid));
+                  button(list, "Message", false, () -> talk(uid, name));
+                  button(list, "Back", false, this::home);
+              }
+              void options(String uid, String name) {
+                  new AlertDialog.Builder(this).setItems(new String[]{"View profile", "Follow / Unfollow", "Delete from my chats", "Block"}, (d, w) -> {
+                      if (w == 0) person(uid, name);
+                      else if (w == 1) follow(uid);
+                      else {
+                          if (w == 3) {
+                              Set<String> blocked = new HashSet<>(sp.getStringSet("blocked", new HashSet<>()));
+                              blocked.add(name);
+                              sp.edit().putStringSet("blocked", blocked).apply();
+                          }
+                          bg(() -> { Api.db(this, "DELETE", "users/" + me + "/inbox/" + uid, null); ui.post(this::chats); });
+                      }
+                  }).show();
+              }
+              void comments(String post, String owner) {
+                  screen("Comments", -1);
+                  int here = page;
+                  EditText box = field(root, "Add a comment", 0x4001);
+                  box.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(300)});
+                  button(root, "Post comment", true, () -> {
+                      String words = val(box);
+                      if (words.isEmpty()) return;
+                      box.setText("");
+                      bg(() -> {
+                          Api.db(this, "POST", "comments", Api.doc("post", post, "by", me, "name", myName, "text", words, "t", System.currentTimeMillis()));
+                          notify(owner, "commented: " + words);
+                          ui.post(() -> comments(post, owner));
+                      });
+                  });
+                  button(root, "Back", false, this::home);
+                  bg(() -> {
+                      JSONArray d = Api.run(this, "", Api.query("comments", "post", post));
+                      List<JSONObject> all = new ArrayList<>();
+                      for (int i = 0; i < d.length(); i++) all.add(d.getJSONObject(i));
+                      all.sort(Comparator.comparing(o -> Api.get(o, "t")));
+                      ui.post(() -> { if (here == page) for (JSONObject o : all) text(list, "@" + Api.get(o, "name") + "  " + Api.get(o, "text"), 15); });
+                  });
+              }
+              void activity() {
+                  screen("Activity", -1);
+                  int here = page;
+                  button(root, "Back", false, this::home);
+                  bg(() -> {
+                      JSONObject q = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "activity")))
+                              .put("orderBy", new JSONArray().put(new JSONObject().put("field", new JSONObject().put("fieldPath", "t")).put("direction", "DESCENDING"))).put("limit", 30);
+                      JSONArray d = Api.run(this, "users/" + me, q);
+                      ui.post(() -> {
+                          if (here != page) return;
+                          if (d.length() == 0) text(list, "Nothing yet", 15);
+                          for (int i = 0; i < d.length(); i++) {
+                              JSONObject o = d.optJSONObject(i);
+                              button(list, "@" + Api.get(o, "name") + " " + Api.get(o, "what"), false, () -> person(Api.get(o, "by"), Api.get(o, "name")));
+                          }
+                      });
+                  });
+              }
+
               void show(JSONArray d, boolean group) {
                   boolean added = false;
                   for (int i = 0; i < d.length(); i++) {
@@ -1997,44 +2291,128 @@ jobs:
                       added = true;
                       last = Math.max(last, Long.parseLong("0" + Api.get(o, "t")));
                       boolean mine = Api.get(o, "from").equals(me);
-                      TextView v = text(list, (group && !mine ? "@" + Api.get(o, "name") + "\n" : "") + Api.get(o, "text"), 16);
+                      long at = Long.parseLong("0" + Api.get(o, "t"));
+                      String clock = android.text.format.DateFormat.getTimeFormat(this).format(new Date(at));
+                      if (at - lastT > 3600000) text(list, android.text.format.DateFormat.getMediumDateFormat(this).format(new Date(at)) + "  " + clock, 12).setGravity(Gravity.CENTER);
+                      lastT = at;
+                      if (receipt != null) { list.removeView(receipt); }
+                      TextView v = text(list, (group && !mine ? "@" + Api.get(o, "name") + "\n" : "") + Api.get(o, "text") + "\n" + clock, 16);
                       v.setPadding(36, 24, 36, 24);
                       v.setBackground(squircle(mine ? ACCENT : card));
                       if (mine) v.setTextColor(Color.WHITE);
                       v.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 3 / 4);
                       LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) v.getLayoutParams();
                       p.width = -2; p.gravity = mine ? Gravity.END : Gravity.START;
+                      if (mine) mineT = at;
+                      if (receipt != null) list.addView(receipt);
                   }
+                  if (added && !group && mineT > 0 && mineT == lastT) {
+                      if (receipt == null) { receipt = text(list, "Delivered", 11); receipt.setGravity(Gravity.END); }
+                  } else if (receipt != null && mineT != lastT) { list.removeView(receipt); receipt = null; }
                   if (added) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
               }
 
               void profile() {
-                  screen("Profile", 3);
-                  ImageView pic = face(myName, 240);
-                  list.addView(pic);
-                  text(list, "@" + myName, 20);
+                  screen("", 3);
+                  ImageView gear = icon("settings", fg);
+                  gear.setOnClickListener(v -> settings());
+                  list.addView(gear, new LinearLayout.LayoutParams(dp(36), dp(36)));
+                  ImageView pic = face(myName, dp(100));
+                  LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(100), dp(100));
+                  pp.gravity = Gravity.CENTER_HORIZONTAL;
+                  list.addView(pic, pp);
+                  LinearLayout line = new LinearLayout(this);
+                  line.setGravity(Gravity.CENTER);
+                  TextView n = new TextView(this);
+                  n.setText("@" + myName); n.setTextSize(22); n.setTextColor(fg); n.setTypeface(Typeface.DEFAULT_BOLD);
+                  line.addView(n);
+                  badge(line, me);
+                  add(list, line);
+                  stats(me);
+                  TextView bio = text(list, sp.getString("bio", ""), 14);
+                  bio.setGravity(Gravity.CENTER);
+                  button(list, "Edit profile", false, this::edit);
+                  text(list, "Photos", 16);
+                  GridLayout grid = new GridLayout(this);
+                  grid.setColumnCount(3);
+                  add(list, grid);
+                  int here = page;
+                  bg(() -> {
+                      try {
+                          String got = Api.get(new JSONObject(Api.db(this, "GET", "profiles/" + me, null)), "bio");
+                          sp.edit().putString("bio", got).apply();
+                          ui.post(() -> bio.setText(got));
+                      } catch (Api.Fail e) {}
+                      JSONArray d = Api.latest(this, "posts", 50);
+                      ui.post(() -> {
+                          if (here != page) return;
+                          int side = (getResources().getDisplayMetrics().widthPixels - 100) / 3;
+                          for (int i = 0; i < d.length(); i++) {
+                              JSONObject o = d.optJSONObject(i);
+                              if (!Api.get(o, "uid").equals(me) || Api.get(o, "img").isEmpty()) continue;
+                              ImageView v = new ImageView(this);
+                              v.setImageBitmap(image(Api.get(o, "img"))); v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                              v.setBackground(squircle(card)); v.setClipToOutline(true);
+                              GridLayout.LayoutParams g = new GridLayout.LayoutParams();
+                              g.width = side; g.height = side; g.setMargins(6, 6, 6, 6);
+                              grid.addView(v, g);
+                          }
+                      });
+                  });
+              }
+              void edit() {
+                  screen("Edit profile", -1);
                   button(list, "Change profile picture", false, () -> pick(b -> bg(() -> {
                       Api.db(this, "PATCH", "avatars/" + myName, Api.doc("img", b));
-                      ui.post(() -> { faces.put(myName, image(b)); profile(); });
+                      ui.post(() -> { faces.put(myName, image(b)); toast("Picture updated"); });
                   })));
-                  text(list, "Settings", 18);
+                  EditText name = field(list, "Username", 1);
+                  name.setText(myName);
+                  EditText bio = field(list, "Bio (up to 160 characters)", 0x24001);
+                  bio.setText(sp.getString("bio", ""));
+                  bio.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
+                  button(list, "Save", true, () -> {
+                      String u = val(name).toLowerCase(Locale.ROOT), about = val(bio);
+                      if (!u.matches("[a-z0-9_]{3,20}") || Arrays.asList(NPC).contains(u)) { name.setError("Try another name"); return; }
+                      bg(() -> {
+                          if (!u.equals(myName)) {
+                              try { Api.db(this, "POST", "names?documentId=" + u, Api.doc("uid", me)); }
+                              catch (Api.Fail e) {
+                                  if (e.code != 409 || !Api.get(new JSONObject(Api.db(this, "GET", "names/" + u, null)), "uid").equals(me)) throw new Exception("That name is taken");
+                              }
+                              Api.db(this, "PATCH", "users/" + me, Api.doc("name", u));
+                              try { Api.db(this, "PATCH", "avatars/" + u, Api.doc("img", Api.get(new JSONObject(Api.db(this, "GET", "avatars/" + myName, null)), "img"))); } catch (Api.Fail e) {}
+                              myName = u;
+                              sp.edit().putString("name", u).apply();
+                          }
+                          Api.db(this, "PATCH", "profiles/" + me, Api.doc("bio", about));
+                          sp.edit().putString("bio", about).apply();
+                          ui.post(this::profile);
+                      });
+                  });
+                  button(list, "Cancel", false, this::profile);
+              }
+              void settings() {
+                  screen("Settings", -1);
                   SharedPreferences s = getSharedPreferences("s", 0);
+                  button(list, "Vel Island", true, () -> startActivity(new Intent(this, Main.class)));
                   toggle("Light mode", "light", s.getBoolean("light", false));
                   toggle("Demo accounts", "npc", s.getBoolean("npc", true));
-                  button(list, "Vel Island", true, () -> startActivity(new Intent(this, Main.class)));
+                  button(list, "Activity", false, this::activity);
                   button(list, "Sign out", false, () -> { sp.edit().clear().apply(); me = myName = null; login(); });
+                  button(list, "Back", false, this::profile);
               }
               void toggle(String label, String key, boolean on) {
                   Switch v = new Switch(this);
                   v.setText(label); v.setTextColor(fg); v.setChecked(on); v.setPadding(36, 32, 36, 32);
                   v.setBackground(squircle(card));
-                  v.setOnCheckedChangeListener((x, c) -> { getSharedPreferences("s", 0).edit().putBoolean(key, c).apply(); profile(); });
+                  v.setOnCheckedChangeListener((x, c) -> { getSharedPreferences("s", 0).edit().putBoolean(key, c).apply(); settings(); });
                   add(list, v);
               }
 
               @Override protected void onPause() { super.onPause(); if (poll != null) ui.removeCallbacks(poll); }
               @Override protected void onResume() { super.onResume(); if (poll != null) poll.run(); }
-              @Override public void onBackPressed() { if (peer != null) chats(); else if (tab > 0) home(); else super.onBackPressed(); }
+              @Override public void onBackPressed() { if (peer != null) chats(); else if (tab != 0 && myName != null) home(); else super.onBackPressed(); }
               @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); io.shutdown(); super.onDestroy(); }
           }
           EOF
@@ -2043,6 +2421,41 @@ jobs:
            android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
           <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
            android:pathData="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_house.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_send.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M4 12l16-8-6 16-3-7z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_plus.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M12 5v14M5 12h14"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_user.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/i_settings.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+           android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+           android:pathData="M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>
           </vector>
           EOF
       - name: Build APK
